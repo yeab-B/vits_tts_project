@@ -17,7 +17,7 @@ The project is the original VITS model layout: `models.py` combines text encodin
 5. **Matplotlib rendering API drift.** Deprecated `tostring_rgb`/`np.fromstring` calls were replaced with RGBA canvas buffers for current Matplotlib.
 6. **Obsolete dependency set.** The original requirements pinned PyTorch 1.6, NumPy 1.18, old librosa/SciPy/Matplotlib and other releases that are not practical on supported Kaggle Python. `requirements.txt` now targets Python 3.10–3.13 compatible scientific packages and deliberately leaves NumPy, SciPy, torch, and torchaudio to Kaggle's platform installation.
 7. **Notebook was inference-only and contained placeholder weights.** Added `kaggle_vits_training.ipynb` with dependency/device checks, GitHub clone, LJSpeech mount discovery, Cython build, text preprocessing, loader validation, model forward pass, losses/backprop/optimizer steps, checkpoint round-trip, a small training run, and audio synthesis.
-8. **Kaggle's current NumPy conflicted with the original modernization pin.** Removed explicit NumPy and SciPy requirements so installation preserves Kaggle's platform versions (including NumPy 2.x) instead of downgrading packages already used by the notebook image.
+8. **Kaggle's scientific Python wheels became inconsistent after an in-session upgrade.** The Kaggle notebook now pins a Python 3.13 compatible NumPy 2.2.6/SciPy 1.15.2 pair, avoids importing PyTorch before installation, detects version changes and requires a session restart before proceeding, and attempts a forced pair reinstall if SciPy still fails to import.
 
 The VITS network architecture and its configuration dimensions were not changed. GPU training remains CUDA/DDP based; no CPU-only replacement was introduced.
 
