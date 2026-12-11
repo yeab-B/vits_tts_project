@@ -13,6 +13,7 @@ from text import text_to_sequence, cleaned_text_to_sequence
 
 def _spectrogram_cache_path(filename, cache_dir=None):
     """Return a writable cache path when configured, else keep legacy behavior."""
+    cache_dir = cache_dir or os.environ.get("VITS_SPECTROGRAM_CACHE_DIR")
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
         basename = os.path.basename(filename).replace(".wav", ".spec.pt")
