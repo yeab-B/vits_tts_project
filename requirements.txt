@@ -1,10 +1,9 @@
-# Use Python 3.10 or 3.11. Kaggle's preinstalled CUDA-enabled PyTorch is preferred;
-# install a matching torch/torchaudio pair from pytorch.org for local GPU setups.
-numpy>=1.23.5,<2.0
-scipy>=1.10,<2.0
-librosa>=0.10.1,<0.11
-matplotlib>=3.7,<4
-Cython>=0.29.36,<4
+# Keep Kaggle's Python, NumPy, SciPy, and CUDA-matched PyTorch builds. These
+# packages are supplied by the platform; librosa also depends on NumPy and SciPy.
+# For local GPU use, install a PyTorch/torchaudio pair matching your CUDA runtime.
+librosa>=0.10.2,<0.12
+matplotlib>=3.8,<4
+Cython>=3.0,<4
 phonemizer>=3.2,<4
 Unidecode>=1.3.8,<2
 tensorboard>=2.14,<3

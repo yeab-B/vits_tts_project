@@ -25,7 +25,7 @@ We also provide the [pretrained models](https://drive.google.com/drive/folders/1
 
 
 ## Pre-requisites
-0. Python 3.10 or 3.11 (the legacy dependency pins do not support current Python releases)
+0. Python 3.10–3.13 (Kaggle's Python 3.13 runtime is supported by the modern dependency set)
 0. Clone this repository
 0. Install Python requirements from [requirements.txt](requirements.txt). Keep the CUDA-enabled PyTorch and torchaudio builds matched to your machine; Kaggle's preinstalled pair is preferred.
     1. You may need to install espeak first: `apt-get install espeak`
@@ -58,4 +58,4 @@ See [inference.ipynb](inference.ipynb)
 
 ## Kaggle
 
-Open `kaggle_vits_training.ipynb` in Kaggle, enable a GPU accelerator, attach this project and an LJSpeech dataset (with `wavs/` and `metadata.csv`), then update the `PROJECT` and `DATASET` paths in the first setup cells. The notebook installs the project dependencies while retaining Kaggle's CUDA-matched PyTorch build, compiles the Cython alignment operation, prepares a small training split, runs data/model/gradient/checkpoint checks, starts a one-epoch smoke training run, and synthesizes a short sample. The smoke subset is for pipeline validation; use the full corpus for real training. Download or save `/kaggle/working/vits_run` and `logs/kaggle_smoke` before the Kaggle session expires.
+Open `kaggle_vits_training.ipynb` in Kaggle, enable internet and a GPU accelerator, and add an LJSpeech dataset (with `wavs/` and `metadata.csv`) as input. The first setup cell clones this project from GitHub into `/kaggle/working`; the next discovers the attached dataset. The notebook installs dependencies while retaining Kaggle's CUDA-matched PyTorch build, compiles the Cython alignment operation, prepares a small training split, runs data/model/gradient/checkpoint checks, starts a one-epoch smoke training run, and synthesizes a short sample. The smoke subset is for pipeline validation; use the full corpus for real training. Download or save `/kaggle/working/vits_run` and `/kaggle/working/vits_tts_project/logs/kaggle_smoke` before the Kaggle session expires.
