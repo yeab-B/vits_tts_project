@@ -17,7 +17,8 @@ logger = logging
 
 def load_checkpoint(checkpoint_path, model, optimizer=None):
   assert os.path.isfile(checkpoint_path)
-  checkpoint_dict = torch.load(checkpoint_path, map_location='cpu')
+  # Checkpoints include optimizer state and are trusted project artifacts.
+  checkpoint_dict = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
   iteration = checkpoint_dict['iteration']
   learning_rate = checkpoint_dict['learning_rate']
   if optimizer is not None:
@@ -69,6 +70,8 @@ def summarize(writer, global_step, scalars={}, histograms={}, images={}, audios=
 
 def latest_checkpoint_path(dir_path, regex="G_*.pth"):
   f_list = glob.glob(os.path.join(dir_path, regex))
+  if not f_list:
+    raise FileNotFoundError("No checkpoint matching {} in {}".format(regex, dir_path))
   f_list.sort(key=lambda f: int("".join(filter(str.isdigit, f))))
   x = f_list[-1]
   print(x)
@@ -95,8 +98,7 @@ def plot_spectrogram_to_numpy(spectrogram):
   plt.tight_layout()
 
   fig.canvas.draw()
-  data = np.fromstring(fig.canvas.tostring_rgb(), dtype=np.uint8, sep='')
-  data = data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+  data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
   plt.close()
   return data
 
@@ -124,8 +126,7 @@ def plot_alignment_to_numpy(alignment, info=None):
   plt.tight_layout()
 
   fig.canvas.draw()
-  data = np.fromstring(fig.canvas.tostring_rgb(), dtype=np.uint8, sep='')
-  data = data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
+  data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
   plt.close()
   return data
 

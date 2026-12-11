@@ -1,6 +1,13 @@
 import numpy as np
 import torch
-from .monotonic_align.core import maximum_path_c
+try:
+  # The extension is built in this package directory by setup.py.
+  from .core import maximum_path_c
+except ImportError as exc:
+  raise ImportError(
+      "The monotonic alignment extension is not built. Run "
+      '`python monotonic_align/setup.py build_ext --inplace` from the project root.'
+  ) from exc
 
 
 def maximum_path(neg_cent, mask):

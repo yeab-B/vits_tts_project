@@ -25,18 +25,17 @@ We also provide the [pretrained models](https://drive.google.com/drive/folders/1
 
 
 ## Pre-requisites
-0. Python >= 3.6
+0. Python 3.10 or 3.11 (the legacy dependency pins do not support current Python releases)
 0. Clone this repository
-0. Install python requirements. Please refer [requirements.txt](requirements.txt)
+0. Install Python requirements from [requirements.txt](requirements.txt). Keep the CUDA-enabled PyTorch and torchaudio builds matched to your machine; Kaggle's preinstalled pair is preferred.
     1. You may need to install espeak first: `apt-get install espeak`
 0. Download datasets
     1. Download and extract the LJ Speech dataset, then rename or create a link to the dataset folder: `ln -s /path/to/LJSpeech-1.1/wavs DUMMY1`
     1. For mult-speaker setting, download and extract the VCTK dataset, and downsample wav files to 22050 Hz. Then rename or create a link to the dataset folder: `ln -s /path/to/VCTK-Corpus/downsampled_wavs DUMMY2`
 0. Build Monotonic Alignment Search and run preprocessing if you use your own datasets.
 ```sh
-# Cython-version Monotonoic Alignment Search
-cd monotonic_align
-python setup.py build_ext --inplace
+# Cython-version Monotonic Alignment Search
+python monotonic_align/setup.py build_ext --inplace
 
 # Preprocessing (g2p) for your own datasets. Preprocessed phonemes for LJ Speech and VCTK have been already provided.
 # python preprocess.py --text_index 1 --filelists filelists/ljs_audio_text_train_filelist.txt filelists/ljs_audio_text_val_filelist.txt filelists/ljs_audio_text_test_filelist.txt 
@@ -56,3 +55,7 @@ python train_ms.py -c configs/vctk_base.json -m vctk_base
 
 ## Inference Example
 See [inference.ipynb](inference.ipynb)
+
+## Kaggle
+
+Open `kaggle_vits_training.ipynb` in Kaggle, enable a GPU accelerator, attach this project and an LJSpeech dataset (with `wavs/` and `metadata.csv`), then update the `PROJECT` and `DATASET` paths in the first setup cells. The notebook installs the project dependencies while retaining Kaggle's CUDA-matched PyTorch build, compiles the Cython alignment operation, prepares a small training split, runs data/model/gradient/checkpoint checks, starts a one-epoch smoke training run, and synthesizes a short sample. The smoke subset is for pipeline validation; use the full corpus for real training. Download or save `/kaggle/working/vits_run` and `logs/kaggle_smoke` before the Kaggle session expires.
