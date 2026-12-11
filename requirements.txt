@@ -1,9 +1,5 @@
-# Keep Kaggle's Python, NumPy, SciPy, and CUDA-matched PyTorch builds. These
-# versions are compatible with Kaggle Python 3.13; they repair inconsistent
-# binary installs while satisfying packages already present in the Kaggle image.
+# Use Kaggle's existing Python, NumPy, SciPy, and CUDA-matched PyTorch builds.
 # For local GPU use, install a PyTorch/torchaudio pair matching your CUDA runtime.
-numpy==2.2.6
-scipy==1.15.2
 librosa>=0.10.2,<0.12
 matplotlib>=3.8,<4
 Cython>=3.0,<4
