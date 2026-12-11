@@ -11,6 +11,15 @@ from utils import load_wav_to_torch, load_filepaths_and_text
 from text import text_to_sequence, cleaned_text_to_sequence
 
 
+def _spectrogram_cache_path(filename, cache_dir=None):
+    """Return a writable cache path when configured, else keep legacy behavior."""
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        basename = os.path.basename(filename).replace(".wav", ".spec.pt")
+        return os.path.join(cache_dir, basename)
+    return filename.replace(".wav", ".spec.pt")
+
+
 class TextAudioLoader(torch.utils.data.Dataset):
     """
         1) loads audio, text pairs
@@ -26,6 +35,7 @@ class TextAudioLoader(torch.utils.data.Dataset):
         self.hop_length     = hparams.hop_length 
         self.win_length     = hparams.win_length
         self.sampling_rate  = hparams.sampling_rate 
+        self.spec_cache_dir = getattr(hparams, "spec_cache_dir", None)
 
         self.cleaned_text = getattr(hparams, "cleaned_text", False)
 
@@ -69,7 +79,7 @@ class TextAudioLoader(torch.utils.data.Dataset):
                 sampling_rate, self.sampling_rate))
         audio_norm = audio / self.max_wav_value
         audio_norm = audio_norm.unsqueeze(0)
-        spec_filename = filename.replace(".wav", ".spec.pt")
+        spec_filename = _spectrogram_cache_path(filename, self.spec_cache_dir)
         if os.path.exists(spec_filename):
             spec = torch.load(spec_filename, map_location='cpu', weights_only=True)
         else:
@@ -164,6 +174,7 @@ class TextAudioSpeakerLoader(torch.utils.data.Dataset):
         self.hop_length     = hparams.hop_length
         self.win_length     = hparams.win_length
         self.sampling_rate  = hparams.sampling_rate
+        self.spec_cache_dir = getattr(hparams, "spec_cache_dir", None)
 
         self.cleaned_text = getattr(hparams, "cleaned_text", False)
 
@@ -207,7 +218,7 @@ class TextAudioSpeakerLoader(torch.utils.data.Dataset):
                 sampling_rate, self.sampling_rate))
         audio_norm = audio / self.max_wav_value
         audio_norm = audio_norm.unsqueeze(0)
-        spec_filename = filename.replace(".wav", ".spec.pt")
+        spec_filename = _spectrogram_cache_path(filename, self.spec_cache_dir)
         if os.path.exists(spec_filename):
             spec = torch.load(spec_filename, map_location='cpu', weights_only=True)
         else:
