@@ -20,6 +20,7 @@ The project is the original VITS model layout: `models.py` combines text encodin
 8. **Kaggle's platform scientific Python stack was being replaced during setup.** The default NumPy 2.1.3/SciPy 1.16.3 pair imported successfully in the reported Kaggle environment. The requirements no longer pin NumPy or SciPy, and the notebook installs only the additional VITS packages, checks that NumPy/SciPy/PyTorch versions remain unchanged, and validates the SciPy WAV import before continuing.
 9. **Recent PyTorch requires explicit complex STFT output.** Both spectrogram functions now call `torch.stft(..., return_complex=True)` and recover the old real/imaginary magnitude calculation with `torch.view_as_real`, preserving the original output values. The notebook applies the same fix to its cloned checkout.
 10. **Kaggle input mounts are read-only.** The data loaders previously wrote `.spec.pt` caches beside each WAV file, which fails under `/kaggle/input`. Both loaders now accept `data.spec_cache_dir`; the notebook points this at writable `/kaggle/working/vits_run/spectrogram_cache` and patches its cloned checkout.
+11. **Current librosa makes mel arguments keyword-only.** Both mel-filter calls now pass `sr`, `n_fft`, `n_mels`, `fmin`, and `fmax` by name. The Kaggle compatibility cell applies this update to a cloned checkout and reloads the module.
 
 The VITS network architecture and its configuration dimensions were not changed. GPU training remains CUDA/DDP based; no CPU-only replacement was introduced.
 
