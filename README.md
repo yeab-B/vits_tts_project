@@ -45,12 +45,14 @@ python monotonic_align/setup.py build_ext --inplace
 
 ## Training Exmaple
 ```sh
-# LJ Speech
+# Single-speaker LJ Speech (data.n_speakers = 0)
 python train.py -c configs/ljs_base.json -m ljs_base
 
-# VCTK
-python train_ms.py -c configs/vctk_base.json -m vctk_base
+# Multi-speaker VCTK (data.n_speakers = 109)
+python train.py -c configs/vctk_base.json -m vctk_base
 ```
+
+Both modes use the same `train.py` entry point. It selects the matching dataset loader and supplies speaker IDs when `data.n_speakers` is greater than one. `train_ms.py` remains as a compatibility wrapper and also follows the config. Set `data.n_speakers` to `0` for a single-speaker dataset or to the number of speakers (at least 2) for multi-speaker training.
 
 
 ## Inference Example

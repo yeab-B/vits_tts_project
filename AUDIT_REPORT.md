@@ -6,7 +6,7 @@ The workspace contained the extracted VITS repository, not a ZIP archive. The re
 
 ## Architecture and pipeline
 
-The project is the original VITS model layout: `models.py` combines text encoding, posterior encoding, normalizing flows, duration prediction, and waveform generation; `modules.py` and `attentions.py` provide the neural building blocks; `monotonic_align/` provides the Cython maximum-path alignment; `data_utils.py` loads and batches audio/text pairs; `mel_processing.py` computes spectrograms and mel features; `losses.py` defines adversarial, feature, and KL losses; `train.py` trains the single-speaker LJ configuration, while `train_ms.py` handles speaker IDs; `preprocess.py` phonemizes custom file lists; `utils.py` supplies checkpoint, configuration, and logging helpers. The JSON files preserve the original model and training hyperparameters.
+The project is the original VITS model layout: `models.py` combines text encoding, posterior encoding, normalizing flows, duration prediction, and waveform generation; `modules.py` and `attentions.py` provide the neural building blocks; `monotonic_align/` provides the Cython maximum-path alignment; `data_utils.py` loads and batches audio/text pairs; `mel_processing.py` computes spectrograms and mel features; `losses.py` defines adversarial, feature, and KL losses; unified `train.py` supports both single-speaker and speaker-conditioned training based on `data.n_speakers`, while `train_ms.py` is a compatibility wrapper; `preprocess.py` phonemizes custom file lists; `utils.py` supplies checkpoint, configuration, and logging helpers. The JSON files preserve the original model and training hyperparameters.
 
 ## Detected defects and changes
 
@@ -21,6 +21,7 @@ The project is the original VITS model layout: `models.py` combines text encodin
 9. **Recent PyTorch requires explicit complex STFT output.** Both spectrogram functions now call `torch.stft(..., return_complex=True)` and recover the old real/imaginary magnitude calculation with `torch.view_as_real`, preserving the original output values. The notebook applies the same fix to its cloned checkout.
 10. **Kaggle input mounts are read-only.** The data loaders previously wrote `.spec.pt` caches beside each WAV file, which fails under `/kaggle/input`. Both loaders now accept `data.spec_cache_dir`; the notebook points this at writable `/kaggle/working/vits_run/spectrogram_cache` and patches its cloned checkout.
 11. **Current librosa makes mel arguments keyword-only.** Both mel-filter calls now pass `sr`, `n_fft`, `n_mels`, `fmin`, and `fmax` by name. The Kaggle compatibility cell applies this update to a cloned checkout and reloads the module.
+12. **Duplicate training entry points.** Consolidated the training pipeline in `train.py`. It chooses the appropriate dataset loader and speaker-ID model inputs from `data.n_speakers`; `train_ms.py` delegates to this shared implementation for backwards compatibility. The trainer validates the speaker-count setting, resumes only when both generator and discriminator checkpoints exist, and closes writers and distributed process groups on exit.
 
 The VITS network architecture and its configuration dimensions were not changed. GPU training remains CUDA/DDP based; no CPU-only replacement was introduced.
 
