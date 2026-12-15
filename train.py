@@ -40,8 +40,13 @@ def main():
     n_gpus = torch.cuda.device_count()
     os.environ.setdefault("MASTER_ADDR", "localhost")
     os.environ.setdefault("MASTER_PORT", "29500")
+    os.environ.setdefault("NCCL_P2P_DISABLE", "1")
+    os.environ.setdefault("NCCL_IB_DISABLE", "1")
     hps = utils.get_hparams()
-    mp.spawn(run, nprocs=n_gpus, args=(n_gpus, hps))
+    if n_gpus == 1:
+        run(0, 1, hps)
+    else:
+        mp.spawn(run, nprocs=n_gpus, args=(n_gpus, hps))
 
 
 def _uses_speakers(hps):
