@@ -1,16 +1,56 @@
-""" from https://github.com/keithito/tacotron """
+"""Defines the deterministic Amharic/Ethiopic symbol inventory for VITS."""
 
-'''
-Defines the set of symbols used in text input to the model.
-'''
-_pad        = '_'
-_punctuation = ';:,.!?¡¿—…"«»“” '
-_letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-_letters_ipa = "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'̩'ᵻ"
+_pad = "_"
 
+# Punctuation from the Amharic reference inventory plus Ethiopic wordspace/full stop
+# observed in CAC_DA_TTS_am_augmented.csv and standard Amharic sentences.
+_punctuation = " !\"'()-./:;?«»፡።፣፤፥፦፧፨፠–—‘’“”‹›"
 
-# Export all symbols:
-symbols = [_pad] + list(_punctuation) + list(_letters) + list(_letters_ipa)
+# Digits, lowercase Latin/IPA characters, and Ethiopic syllabary (including ቨ-ቯ and ጘ-ጟ
+# where ቨ-ቯ and ጛ were observed in CAC_DA_TTS_am_augmented.csv).
+_letters = (
+    "0123456789abcdefghijklmnopqrstuvwxyz"
+    "äħəɡɨɲʃʒʔʕʼ"
+    "ሀሁሂሃሄህሆ"
+    "ለሉሊላሌልሎሏ"
+    "ሐሑሒሓሔሕሖ"
+    "መሙሚማሜምሞሟ"
+    "ሠሡሢሣሤሥሦ"
+    "ረሩሪራሬርሮሯ"
+    "ሰሱሲሳሴስሶሷ"
+    "ሸሹሺሻሼሽሾሿ"
+    "ቀቁቂቃቄቅቆቈቊቋቌቍ"
+    "በቡቢባቤብቦቧ"
+    "ቨቩቪቫቬቭቮቯ"
+    "ተቱቲታቴትቶቷ"
+    "ቸቹቺቻቼችቾቿ"
+    "ኀኁኂኃኄኅኆኈኊኋኌኍ"
+    "ነኑኒናኔንኖኗ"
+    "ኘኙኚኛኜኝኞኟ"
+    "አኡኢኣኤእኦኧ"
+    "ከኩኪካኬክኮኰኲኳኴኵ"
+    "ኸኹኺኻኼኽኾ"
+    "ወዉዊዋዌውዎ"
+    "ዐዑዒዓዔዕዖ"
+    "ዘዙዚዛዜዝዞዟ"
+    "ዠዡዢዣዤዥዦዧ"
+    "የዩዪያዬይዮ"
+    "ደዱዲዳዴድዶዷ"
+    "ጀጁጂጃጄጅጆጇ"
+    "ገጉጊጋጌግጎጐጒጓጔጕ"
+    "ጘጙጚጛጜጝጞጟ"
+    "ጠጡጢጣጤጥጦጧ"
+    "ጨጩጪጫጬጭጮጯ"
+    "ጰጱጲጳጴጵጶጷ"
+    "ጸጹጺጻጼጽጾጿ"
+    "ፀፁፂፃፄፅፆ"
+    "ፈፉፊፋፌፍፎፏ"
+    "ፐፑፒፓፔፕፖፗ"
+)
+
+# Deterministic, deduplicated symbol list with _pad at index 0 (required for add_blank).
+symbols = list(dict.fromkeys([_pad] + list(_punctuation) + list(_letters)))
 
 # Special symbol ids
+PAD_ID = symbols.index(_pad)
 SPACE_ID = symbols.index(" ")

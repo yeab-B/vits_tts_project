@@ -1,6 +1,7 @@
 # Use Kaggle's existing Python, NumPy, SciPy, and CUDA-matched PyTorch builds.
 # For local GPU use, install a PyTorch/torchaudio pair matching your CUDA runtime.
 librosa>=0.10.2,<0.12
+soundfile>=0.12,<1
 matplotlib>=3.8,<4
 Cython>=3.0,<4
 phonemizer>=3.2,<4

@@ -1,0 +1,47 @@
+{
+  "dataset_dir": "/home/eliora/projects/vits_tts_project/amharic_dataset",
+  "csv_file": "/home/eliora/projects/vits_tts_project/amharic_dataset/CAC_DA_TTS_am_augmented.csv",
+  "target_sample_rate": 16000,
+  "multi_speaker": true,
+  "n_speakers": 120,
+  "unique_speakers_in_valid": 120,
+  "total_metadata_records": 38439,
+  "valid_recordings": 14249,
+  "excluded_recordings": 24190,
+  "exclusion_reasons": {
+    "too_long_audio": 65,
+    "missing_audio_file": 23392,
+    "invalid_or_unreadable_audio": 733
+  },
+  "unsupported_characters": {},
+  "train_record_count": 13961,
+  "val_record_count": 288,
+  "sample_rate_distribution": {
+    "16000": 12803,
+    "48000": 1466,
+    "44100": 45
+  },
+  "channel_distribution": {
+    "1": 14269,
+    "2": 30,
+    "3": 15
+  },
+  "duration_stats_sec": {
+    "min": 1.612,
+    "max": 16.0,
+    "mean": 6.404,
+    "total_hours": 25.348
+  },
+  "transcript_length_stats_chars": {
+    "min": 8,
+    "max": 136,
+    "mean": 50.23
+  },
+  "outputs": {
+    "train_filelist": "/home/eliora/projects/vits_tts_project/filelists/amharic_train.txt",
+    "val_filelist": "/home/eliora/projects/vits_tts_project/filelists/amharic_val.txt",
+    "speaker_map": "/home/eliora/projects/vits_tts_project/filelists/speaker_map.json",
+    "excluded_log": "/home/eliora/projects/vits_tts_project/filelists/amharic_excluded_records.jsonl",
+    "output_audio_dir": "/home/eliora/projects/vits_tts_project/prepared_amharic_wavs"
+  }
+}

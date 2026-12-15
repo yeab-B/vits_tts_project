@@ -132,13 +132,41 @@ def plot_alignment_to_numpy(alignment, info=None):
 
 
 def load_wav_to_torch(full_path):
-  sampling_rate, data = read(full_path)
-  return torch.FloatTensor(data.astype(np.float32)), sampling_rate
+  try:
+    sampling_rate, data = read(full_path)
+    if data.ndim > 1:
+      data = data.mean(axis=1)
+    if np.issubdtype(data.dtype, np.floating):
+      data = data * 32768.0
+    elif data.dtype == np.int32:
+      data = data.astype(np.float32) / 65536.0
+    return torch.FloatTensor(data.astype(np.float32)), sampling_rate
+  except Exception as scipy_err:
+    try:
+      import soundfile as sf  # type: ignore
+      data, sampling_rate = sf.read(full_path, always_2d=False)
+      data = np.asarray(data)
+      if data.ndim > 1:
+        data = data.mean(axis=1)
+      return torch.FloatTensor((data * 32768.0).astype(np.float32)), int(sampling_rate)
+    except Exception as sf_err:
+      raise RuntimeError(f"Failed to load audio {full_path}: {scipy_err}; {sf_err}") from sf_err
 
 
 def load_filepaths_and_text(filename, split="|"):
   with open(filename, encoding='utf-8') as f:
-    filepaths_and_text = [line.strip().split(split) for line in f]
+    filepaths_and_text = []
+    for line_no, line in enumerate(f, start=1):
+      line = line.strip()
+      if not line:
+        continue
+      parts = line.split(split)
+      if len(parts) not in (2, 3):
+        raise ValueError(
+            f"Malformed filelist entry in {filename}:{line_no} "
+            f"(expected 2 or 3 '{split}'-separated fields, got {len(parts)})"
+        )
+      filepaths_and_text.append(parts)
   return filepaths_and_text
 
 

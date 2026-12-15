@@ -1,3 +1,4 @@
+import hashlib
 import time
 import os
 import random
@@ -12,13 +13,29 @@ from text import text_to_sequence, cleaned_text_to_sequence
 
 
 def _spectrogram_cache_path(filename, cache_dir=None):
-    """Return a writable cache path when configured, else keep legacy behavior."""
+    """Return a writable, collision-free cache path when configured, else keep legacy behavior."""
     cache_dir = cache_dir or os.environ.get("VITS_SPECTROGRAM_CACHE_DIR")
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
-        basename = os.path.basename(filename).replace(".wav", ".spec.pt")
-        return os.path.join(cache_dir, basename)
-    return filename.replace(".wav", ".spec.pt")
+        path_hash = hashlib.sha1(os.path.abspath(filename).encode("utf-8")).hexdigest()[:16]
+        stem = os.path.splitext(os.path.basename(filename))[0]
+        return os.path.join(cache_dir, f"{path_hash}_{stem}.spec.pt")
+    return os.path.splitext(filename)[0] + ".spec.pt"
+
+
+def _prepare_audio_tensor(filename, max_wav_value, target_sr):
+    """Load, validate, and normalize a mono audio tensor to [-1, 1] shape [1, T]."""
+    audio, sampling_rate = load_wav_to_torch(filename)
+    if sampling_rate != target_sr:
+        raise ValueError(
+            f"Sample rate mismatch for {filename}: got {sampling_rate} Hz, expected {target_sr} Hz"
+        )
+    if audio.ndim > 1:
+        audio = audio.mean(dim=-1)
+    if audio.numel() == 0 or not torch.isfinite(audio).all():
+        raise ValueError(f"Audio file is empty or contains non-finite values: {filename}")
+    audio_norm = (audio / max_wav_value).unsqueeze(0)
+    return audio_norm
 
 
 class TextAudioLoader(torch.utils.data.Dataset):
@@ -60,6 +77,8 @@ class TextAudioLoader(torch.utils.data.Dataset):
         audiopaths_and_text_new = []
         lengths = []
         for audiopath, text in self.audiopaths_and_text:
+            if not os.path.isfile(audiopath):
+                raise FileNotFoundError(f"Audio file in filelist does not exist: {audiopath}")
             if self.min_text_len <= len(text) and len(text) <= self.max_text_len:
                 audiopaths_and_text_new.append([audiopath, text])
                 lengths.append(os.path.getsize(audiopath) // (2 * self.hop_length))
@@ -74,12 +93,7 @@ class TextAudioLoader(torch.utils.data.Dataset):
         return (text, spec, wav)
 
     def get_audio(self, filename):
-        audio, sampling_rate = load_wav_to_torch(filename)
-        if sampling_rate != self.sampling_rate:
-            raise ValueError("{} {} SR doesn't match target {} SR".format(
-                sampling_rate, self.sampling_rate))
-        audio_norm = audio / self.max_wav_value
-        audio_norm = audio_norm.unsqueeze(0)
+        audio_norm = _prepare_audio_tensor(filename, self.max_wav_value, self.sampling_rate)
         spec_filename = _spectrogram_cache_path(filename, self.spec_cache_dir)
         if os.path.exists(spec_filename):
             spec = torch.load(spec_filename, map_location='cpu', weights_only=True)
@@ -198,6 +212,8 @@ class TextAudioSpeakerLoader(torch.utils.data.Dataset):
         audiopaths_sid_text_new = []
         lengths = []
         for audiopath, sid, text in self.audiopaths_sid_text:
+            if not os.path.isfile(audiopath):
+                raise FileNotFoundError(f"Audio file in filelist does not exist: {audiopath}")
             if self.min_text_len <= len(text) and len(text) <= self.max_text_len:
                 audiopaths_sid_text_new.append([audiopath, sid, text])
                 lengths.append(os.path.getsize(audiopath) // (2 * self.hop_length))
@@ -213,12 +229,7 @@ class TextAudioSpeakerLoader(torch.utils.data.Dataset):
         return (text, spec, wav, sid)
 
     def get_audio(self, filename):
-        audio, sampling_rate = load_wav_to_torch(filename)
-        if sampling_rate != self.sampling_rate:
-            raise ValueError("{} {} SR doesn't match target {} SR".format(
-                sampling_rate, self.sampling_rate))
-        audio_norm = audio / self.max_wav_value
-        audio_norm = audio_norm.unsqueeze(0)
+        audio_norm = _prepare_audio_tensor(filename, self.max_wav_value, self.sampling_rate)
         spec_filename = _spectrogram_cache_path(filename, self.spec_cache_dir)
         if os.path.exists(spec_filename):
             spec = torch.load(spec_filename, map_location='cpu', weights_only=True)
@@ -332,10 +343,15 @@ class DistributedBucketSampler(torch.utils.data.distributed.DistributedSampler):
             if idx_bucket != -1:
                 buckets[idx_bucket].append(i)
   
-        for i in range(len(buckets) - 1, 0, -1):
+        for i in range(len(buckets) - 1, -1, -1):
             if len(buckets[i]) == 0:
                 buckets.pop(i)
-                self.boundaries.pop(i+1)
+                self.boundaries.pop(i + 1)
+
+        if not buckets:
+            raise ValueError(
+                f"No samples matched DistributedBucketSampler boundaries {self.boundaries}."
+            )
   
         num_samples_per_bucket = []
         for i in range(len(buckets)):
