@@ -11,3 +11,14 @@ build
 monotonic_align/monotonic_align
 amharic_dataset
 /amharic_dataset/**/*.csv
+prepared_amharic_wavs
+outputs_amharic
+*.zip
+*.so
+*.pth
+*.spec.pt
+filelists/amharic_train.txt
+filelists/amharic_val.txt
+filelists/amharic_preprocessing_report.json
+filelists/amharic_excluded_records.jsonl
+filelists/speaker_map.json

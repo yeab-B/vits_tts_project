@@ -46,24 +46,89 @@ _AUG_SUFFIX_RE = re.compile(r"_(fast|slow)$")
 
 
 def discover_csv_file(dataset_dir: Path, csv_arg: Optional[str]) -> Path:
-  """Locate the metadata CSV file inside dataset_dir or via explicit path."""
+  """Locate the metadata CSV file via explicit path or recursive discovery."""
+  all_csvs = sorted(
+      p for p in dataset_dir.rglob("*") if p.is_file() and p.suffix.lower() == ".csv"
+  )
+
   if csv_arg:
     candidate = Path(csv_arg)
-    if not candidate.is_file():
-      candidate = dataset_dir / csv_arg
-    if not candidate.is_file():
-      raise FileNotFoundError(f"Metadata CSV not found: {csv_arg}")
-    return candidate
-
-  for preferred in ("CAC_DA_TTS_am_augmented.csv", "CAC_DA_TTS_am.csv", "metadata.csv"):
-    candidate = dataset_dir / preferred
     if candidate.is_file():
-      return candidate
+      return candidate.resolve()
+    rel_candidate = dataset_dir / csv_arg
+    if rel_candidate.is_file():
+      return rel_candidate.resolve()
+    name_matches = [p for p in all_csvs if p.name.lower() == Path(csv_arg).name.lower()]
+    if len(name_matches) == 1:
+      return name_matches[0].resolve()
+    if len(name_matches) > 1:
+      raise ValueError(
+          f"Ambiguous --csv-file {csv_arg!r}; matched multiple files: "
+          f"{[str(p) for p in name_matches]}"
+      )
+    raise FileNotFoundError(
+        f"Metadata CSV {csv_arg!r} not found under {dataset_dir}. "
+        f"Discovered CSVs: {[str(p) for p in all_csvs]}"
+    )
 
-  csvs = sorted(dataset_dir.glob("*.csv"))
-  if not csvs:
-    raise FileNotFoundError(f"No CSV metadata files found in {dataset_dir}")
-  return csvs[0]
+  if not all_csvs:
+    other_meta = sorted(
+        str(p)
+        for p in dataset_dir.rglob("*")
+        if p.is_file() and p.suffix.lower() in (".tsv", ".txt", ".jsonl")
+    )[:15]
+    top_entries = sorted(p.name for p in dataset_dir.iterdir())[:20]
+    raise FileNotFoundError(
+        f"No CSV metadata files found under {dataset_dir} (searched recursively). "
+        f"Top-level entries: {top_entries}. Other text/tsv/jsonl files: {other_meta}"
+    )
+
+  logger.info("Discovered CSV candidates (%d): %s", len(all_csvs), [str(p) for p in all_csvs])
+
+  for preferred in ("cac_da_tts_am_augmented.csv", "cac_da_tts_am.csv", "metadata.csv"):
+    matches = [p for p in all_csvs if p.name.lower() == preferred]
+    if len(matches) == 1:
+      return matches[0].resolve()
+    if len(matches) > 1:
+      raise ValueError(
+          f"Ambiguous CSV discovery: multiple {preferred} files found: "
+          f"{[str(p) for p in matches]}. Pass --csv-file explicitly."
+      )
+
+  if len(all_csvs) == 1:
+    return all_csvs[0].resolve()
+
+  raise ValueError(
+      f"Ambiguous CSV discovery under {dataset_dir}: found {len(all_csvs)} CSV files "
+      f"{[str(p) for p in all_csvs]} and none matched preferred names. "
+      "Pass --csv-file explicitly."
+  )
+
+
+def discover_audio_dir(dataset_dir: Path, csv_path: Path, audio_arg: Optional[str]) -> Path:
+  """Locate the audio root directory relative to CSV or dataset_dir."""
+  if audio_arg:
+    p = Path(audio_arg)
+    if not p.is_dir():
+      raise FileNotFoundError(f"Audio directory not found: {audio_arg}")
+    return p.resolve()
+
+  for base in (csv_path.parent, dataset_dir):
+    for sub in ("wav", "wavs", "WAV", "WAVS", "audio"):
+      cand = base / sub
+      if cand.is_dir():
+        return cand.resolve()
+
+  nested = sorted(
+      p for p in dataset_dir.rglob("*")
+      if p.is_dir() and p.name.lower() in ("wav", "wavs")
+  )
+  if nested:
+    return nested[0].resolve()
+
+  if any(csv_path.parent.glob("*.wav")):
+    return csv_path.parent.resolve()
+  return dataset_dir.resolve()
 
 
 def detect_columns(fieldnames: List[str]) -> Tuple[Optional[str], str, str]:
@@ -89,7 +154,11 @@ def detect_columns(fieldnames: List[str]) -> Tuple[Optional[str], str, str]:
 
 
 def resolve_audio_path(
-    dataset_dir: Path, audio_dir: Path, audio_ref: str, speaker: Optional[str]
+    dataset_dir: Path,
+    audio_dir: Path,
+    audio_ref: str,
+    speaker: Optional[str],
+    csv_dir: Optional[Path] = None,
 ) -> Optional[Path]:
   """Resolve an audio filename/ID to an existing file path."""
   ref = audio_ref.strip()
@@ -98,20 +167,26 @@ def resolve_audio_path(
 
   candidates: List[Path] = []
   ref_path = Path(ref)
+  search_bases = [audio_dir]
+  if csv_dir and csv_dir != audio_dir:
+    search_bases.append(csv_dir)
+  if dataset_dir not in search_bases:
+    search_bases.append(dataset_dir)
+
   if ref_path.is_absolute():
     candidates.append(ref_path)
   else:
     if ref_path.suffix:
-      candidates.append(audio_dir / ref)
-      candidates.append(dataset_dir / ref)
-      if speaker:
-        candidates.append(audio_dir / speaker / ref)
+      for base in search_bases:
+        candidates.append(base / ref)
+        if speaker:
+          candidates.append(base / speaker / ref)
     else:
       for ext in (".wav", ".flac", ".ogg", ".mp3"):
-        if speaker:
-          candidates.append(audio_dir / speaker / f"{ref}{ext}")
-        candidates.append(audio_dir / f"{ref}{ext}")
-        candidates.append(dataset_dir / f"{ref}{ext}")
+        for base in search_bases:
+          if speaker:
+            candidates.append(base / speaker / f"{ref}{ext}")
+          candidates.append(base / f"{ref}{ext}")
 
   for cand in candidates:
     if cand.is_file():
@@ -234,11 +309,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     raise FileNotFoundError(f"Dataset directory not found: {dataset_dir}")
 
   csv_path = discover_csv_file(dataset_dir, args.csv_file)
-  audio_dir = (
-      Path(args.audio_dir).resolve()
-      if args.audio_dir
-      else (dataset_dir / "wav" if (dataset_dir / "wav").is_dir() else dataset_dir)
-  )
+  audio_dir = discover_audio_dir(dataset_dir, csv_path, args.audio_dir)
   output_audio_dir = Path(args.output_audio_dir).resolve()
   train_filelist = Path(args.train_filelist).resolve()
   val_filelist = Path(args.val_filelist).resolve()
@@ -327,7 +398,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     # Verify text_to_sequence succeeds deterministically
     text_to_sequence(cleaned, ["amharic_cleaners"])
 
-    src_path = resolve_audio_path(dataset_dir, audio_dir, wav_ref, speaker)
+    src_path = resolve_audio_path(dataset_dir, audio_dir, wav_ref, speaker, csv_dir=csv_path.parent)
     if src_path is None:
       exclude(idx, wav_ref, speaker, "missing_audio_file")
       continue

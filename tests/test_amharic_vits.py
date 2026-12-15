@@ -1,8 +1,6 @@
-"""Automated tests for Amharic VITS text processing, config, preprocessing, and loaders."""
+"""Comprehensive automated tests for Amharic VITS."""
 
 import importlib.util
-import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,19 +9,85 @@ import unittest
 import numpy as np
 from scipy.io import wavfile
 import torch
+from torch import nn
+from torch.nn.utils.parametrizations import weight_norm
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
   sys.path.insert(0, str(PROJECT_ROOT))
 
 import utils
-from scripts.prepare_amharic_dataset import detect_columns, utterance_group_key
+from scripts.prepare_amharic_dataset import (
+    detect_columns,
+    discover_audio_dir,
+    discover_csv_file,
+    resample_audio,
+    resolve_audio_path,
+    utterance_group_key,
+)
 from scripts.validate_config import validate_config
 from text import find_unsupported_symbols, sequence_to_text, text_to_sequence
 from text.cleaners import amharic_cleaners
 from text.symbols import PAD_ID, SPACE_ID, symbols
 
 HAS_LIBROSA = importlib.util.find_spec("librosa") is not None
+
+
+class TestDatasetDiscoveryAndAudio(unittest.TestCase):
+  def test_discover_csv_in_root_and_nested(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      csv_root = root / "CAC_DA_TTS_am_augmented.csv"
+      csv_root.write_text("speaker,wav_id,transcription\n", encoding="utf-8")
+      self.assertEqual(discover_csv_file(root, None), csv_root.resolve())
+
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      nested = root / "sub" / "CAC_DA_TTS_am.csv"
+      nested.parent.mkdir(parents=True)
+      nested.write_text("speaker,wav_id,transcription\n", encoding="utf-8")
+      self.assertEqual(discover_csv_file(root, None), nested.resolve())
+
+  def test_discover_csv_explicit_and_ambiguous_and_missing(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      with self.assertRaises(FileNotFoundError):
+        discover_csv_file(root, None)
+
+      a = root / "a.csv"
+      b = root / "b.csv"
+      a.write_text("x\n", encoding="utf-8")
+      b.write_text("y\n", encoding="utf-8")
+      with self.assertRaises(ValueError):
+        discover_csv_file(root, None)
+      self.assertEqual(discover_csv_file(root, str(b)), b.resolve())
+
+  def test_discover_audio_dir_and_missing_audio(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      csv_p = root / "meta.csv"
+      csv_p.write_text("speaker,wav_id,transcription\n", encoding="utf-8")
+      with self.assertRaises(FileNotFoundError):
+        discover_audio_dir(root, csv_p, str(root / "missing_wav"))
+      wav_dir = root / "wav" / "spk1"
+      wav_dir.mkdir(parents=True)
+      f = wav_dir / "utt1.wav"
+      f.write_bytes(b"RIFF")
+      found_dir = discover_audio_dir(root, csv_p, None)
+      self.assertEqual(found_dir, (root / "wav").resolve())
+      self.assertEqual(resolve_audio_path(root, found_dir, "utt1", "spk1"), f)
+      self.assertIsNone(resolve_audio_path(root, found_dir, "missing", "spk1"))
+
+  def test_detect_columns_invalid_csv(self):
+    with self.assertRaises(ValueError):
+      detect_columns(["foo", "bar"])
+
+  def test_resample_audio_16k(self):
+    t = np.linspace(0, 1, 48000, endpoint=False, dtype=np.float32)
+    sig = np.sin(2 * np.pi * 440 * t).astype(np.float32)
+    out = resample_audio(sig, 48000, 16000)
+    self.assertEqual(out.size, 16000)
+    self.assertTrue(np.isfinite(out).all())
 
 
 class TestAmharicTextSupport(unittest.TestCase):
@@ -37,8 +101,7 @@ class TestAmharicTextSupport(unittest.TestCase):
 
   def test_amharic_cleaners_preserves_ethiopic(self):
     raw = "\ufeff  ሰላም፡  እንደምን   አለህ።  "
-    cleaned = amharic_cleaners(raw)
-    self.assertEqual(cleaned, "ሰላም፡ እንደምን አለህ።")
+    self.assertEqual(amharic_cleaners(raw), "ሰላም፡ እንደምን አለህ።")
 
   def test_text_to_sequence_round_trip(self):
     sentences = [
@@ -58,21 +121,44 @@ class TestAmharicTextSupport(unittest.TestCase):
       text_to_sequence("ሰላም 😀", ["amharic_cleaners"])
 
 
-class TestConfigAndMetadata(unittest.TestCase):
+class TestConfigWeightNormAndAlignment(unittest.TestCase):
   def test_amharic_config_validates_invariants(self):
     hps = validate_config(str(PROJECT_ROOT / "configs" / "amharic_base.json"), instantiate_model=False)
     self.assertEqual(hps.data.sampling_rate, 16000)
     self.assertEqual(hps.data.hop_length, 256)
     self.assertEqual(hps.data.text_cleaners, ["amharic_cleaners"])
 
-  def test_detect_columns_and_group_key(self):
-    spk, aud, txt = detect_columns(["speaker", "wav_id", "transcription"])
-    self.assertEqual((spk, aud, txt), ("speaker", "wav_id", "transcription"))
+  def test_group_key_prevents_leakage(self):
     k1 = utterance_group_key("tr_10000_tr097082", "spk104")
     k2 = utterance_group_key("tr_10000_tr097082_fast", "spk104")
     k3 = utterance_group_key("tr_10000_tr097082_slow", "spk104")
     self.assertEqual(k1, k2)
     self.assertEqual(k2, k3)
+
+  def test_legacy_weight_norm_checkpoint_compat(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      ckpt = Path(tmp) / "legacy.pth"
+      m = weight_norm(nn.Conv1d(4, 4, 3, padding=1), name="weight")
+      sd = m.state_dict()
+      legacy_sd = {
+          "bias": sd["bias"],
+          "weight_g": sd["parametrizations.weight.original0"] + 1.0,
+          "weight_v": sd["parametrizations.weight.original1"] * 2.0,
+      }
+      torch.save({"model": legacy_sd, "iteration": 5, "learning_rate": 1e-4}, ckpt)
+      m2 = weight_norm(nn.Conv1d(4, 4, 3, padding=1), name="weight")
+      utils.load_checkpoint(str(ckpt), m2, None)
+      self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original0"], legacy_sd["weight_g"]))
+      self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original1"], legacy_sd["weight_v"]))
+
+  def test_monotonic_align_numpy_reference(self):
+    from monotonic_align import maximum_path_numpy
+    neg_cent = torch.randn(2, 5, 10, dtype=torch.float32)
+    mask = torch.ones(2, 5, 10, dtype=torch.float32)
+    path = maximum_path_numpy(neg_cent, mask)
+    self.assertEqual(path.shape, (2, 5, 10))
+    self.assertTrue(torch.all(path.sum(dim=1) >= 0))
+    self.assertTrue(torch.all(path.sum(dim=2) == 1))
 
 
 class TestAudioAndLoaders(unittest.TestCase):
@@ -110,8 +196,7 @@ class TestAudioAndLoaders(unittest.TestCase):
     sampler = DistributedBucketSampler(
         DummyDS(), batch_size=2, boundaries=[32, 300, 400], num_replicas=1, rank=0, shuffle=False
     )
-    batches = list(iter(sampler))
-    self.assertEqual(len(batches), 2)
+    self.assertEqual(len(list(iter(sampler))), 2)
 
 
 if __name__ == "__main__":

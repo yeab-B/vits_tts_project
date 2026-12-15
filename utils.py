@@ -28,10 +28,21 @@ def load_checkpoint(checkpoint_path, model, optimizer=None):
     state_dict = model.module.state_dict()
   else:
     state_dict = model.state_dict()
+  # Map legacy torch.nn.utils.weight_norm keys (weight_g/weight_v) to parametrizations if needed
+  remapped_state_dict = {}
+  for k, v in saved_state_dict.items():
+    if k == "weight_g" or k.endswith(".weight_g"):
+      prefix = k[:-len("weight_g")]
+      remapped_state_dict[prefix + "parametrizations.weight.original0"] = v
+    elif k == "weight_v" or k.endswith(".weight_v"):
+      prefix = k[:-len("weight_v")]
+      remapped_state_dict[prefix + "parametrizations.weight.original1"] = v
+    else:
+      remapped_state_dict[k] = v
   new_state_dict= {}
   for k, v in state_dict.items():
     try:
-      new_state_dict[k] = saved_state_dict[k]
+      new_state_dict[k] = remapped_state_dict[k]
     except:
       logger.info("%s is not in the checkpoint" % k)
       new_state_dict[k] = v
