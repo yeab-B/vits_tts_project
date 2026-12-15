@@ -13,6 +13,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.cuda.amp import autocast, GradScaler
 
 import commons
+import hf_sync
 import utils
 from data_utils import (
     DistributedBucketSampler,
@@ -135,6 +136,13 @@ def run(rank, n_gpus, hps):
 
         g_checkpoints = glob.glob(os.path.join(hps.model_dir, "G_*.pth"))
         d_checkpoints = glob.glob(os.path.join(hps.model_dir, "D_*.pth"))
+        hf_repo_id = getattr(hps.train, "hf_repo_id", None)
+        if rank == 0 and hf_repo_id and not (g_checkpoints and d_checkpoints):
+            hf_sync.download_latest_from_hf(hf_repo_id, hps.model_dir)
+        if n_gpus > 1:
+            dist.barrier()
+        g_checkpoints = glob.glob(os.path.join(hps.model_dir, "G_*.pth"))
+        d_checkpoints = glob.glob(os.path.join(hps.model_dir, "D_*.pth"))
         if g_checkpoints and d_checkpoints:
             _, _, _, epoch_start = utils.load_checkpoint(
                 utils.latest_checkpoint_path(hps.model_dir, "G_*.pth"), net_g, optim_g
@@ -167,6 +175,26 @@ def run(rank, n_gpus, hps):
             )
             scheduler_g.step()
             scheduler_d.step()
+            if rank == 0 and getattr(hps.train, "save_every_epoch", True):
+                keep_last = int(getattr(hps.train, "keep_last_checkpoints", 1))
+                g_ckpt_path = os.path.join(hps.model_dir, f"G_{global_step}.pth")
+                d_ckpt_path = os.path.join(hps.model_dir, f"D_{global_step}.pth")
+                utils.save_checkpoint(
+                    net_g, optim_g, hps.train.learning_rate, epoch + 1, g_ckpt_path,
+                )
+                utils.save_checkpoint(
+                    net_d, optim_d, hps.train.learning_rate, epoch + 1, d_ckpt_path,
+                )
+                utils.prune_checkpoints(hps.model_dir, "G_*.pth", keep_last=keep_last)
+                utils.prune_checkpoints(hps.model_dir, "D_*.pth", keep_last=keep_last)
+                if hf_repo_id:
+                    hf_sync.sync_checkpoint_to_hf(
+                        hf_repo_id,
+                        g_ckpt_path,
+                        d_ckpt_path,
+                        config_path=os.path.join(hps.model_dir, "config.json"),
+                        keep_last=keep_last,
+                    )
     finally:
         if writer is not None:
             writer.close()
@@ -289,6 +317,7 @@ def train_and_evaluate(
 
             if global_step % hps.train.eval_interval == 0:
                 evaluate(hps, net_g, eval_loader, writer_eval, use_speakers, rank)
+                keep_last = int(getattr(hps.train, "keep_last_checkpoints", 1))
                 utils.save_checkpoint(
                     net_g, optim_g, hps.train.learning_rate, epoch,
                     os.path.join(hps.model_dir, f"G_{global_step}.pth"),
@@ -297,6 +326,8 @@ def train_and_evaluate(
                     net_d, optim_d, hps.train.learning_rate, epoch,
                     os.path.join(hps.model_dir, f"D_{global_step}.pth"),
                 )
+                utils.prune_checkpoints(hps.model_dir, "G_*.pth", keep_last=keep_last)
+                utils.prune_checkpoints(hps.model_dir, "D_*.pth", keep_last=keep_last)
         global_step += 1
 
     if rank == 0:

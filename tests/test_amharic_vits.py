@@ -151,6 +151,17 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original0"], legacy_sd["weight_g"]))
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original1"], legacy_sd["weight_v"]))
 
+  def test_rolling_checkpoint_prune_keeps_latest(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      m = nn.Linear(4, 4)
+      opt = torch.optim.AdamW(m.parameters(), lr=1e-3)
+      for step in (100, 200, 300):
+        utils.save_checkpoint(m, opt, 1e-3, step // 100, str(Path(tmp) / f"G_{step}.pth"))
+        utils.prune_checkpoints(tmp, "G_*.pth", keep_last=1)
+      remaining = sorted(p.name for p in Path(tmp).glob("G_*.pth"))
+      self.assertEqual(remaining, ["G_300.pth"])
+      self.assertEqual(Path(utils.latest_checkpoint_path(tmp, "G_*.pth")).name, "G_300.pth")
+
   def test_monotonic_align_numpy_reference(self):
     from monotonic_align import maximum_path_numpy
     neg_cent = torch.randn(2, 5, 10, dtype=torch.float32)

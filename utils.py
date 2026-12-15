@@ -62,10 +62,26 @@ def save_checkpoint(model, optimizer, learning_rate, iteration, checkpoint_path)
     state_dict = model.module.state_dict()
   else:
     state_dict = model.state_dict()
+  tmp_path = checkpoint_path + ".tmp"
   torch.save({'model': state_dict,
               'iteration': iteration,
               'optimizer': optimizer.state_dict(),
-              'learning_rate': learning_rate}, checkpoint_path)
+              'learning_rate': learning_rate}, tmp_path)
+  os.replace(tmp_path, checkpoint_path)
+
+
+def prune_checkpoints(dir_path, regex="G_*.pth", keep_last=1):
+  if keep_last <= 0:
+    return
+  f_list = glob.glob(os.path.join(dir_path, regex))
+  if len(f_list) <= keep_last:
+    return
+  f_list.sort(key=lambda f: int("".join(filter(str.isdigit, os.path.basename(f))) or 0))
+  for old_path in f_list[:-keep_last]:
+    try:
+      os.remove(old_path)
+    except OSError as exc:
+      logger.warning("Could not remove old checkpoint %s: %s", old_path, exc)
 
 
 def summarize(writer, global_step, scalars={}, histograms={}, images={}, audios={}, audio_sampling_rate=22050):

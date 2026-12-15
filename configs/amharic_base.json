@@ -2,6 +2,9 @@
   "train": {
     "log_interval": 100,
     "eval_interval": 500,
+    "save_every_epoch": true,
+    "keep_last_checkpoints": 1,
+    "hf_repo_id": "yab12/vits_tts",
     "seed": 1234,
     "epochs": 200,
     "learning_rate": 2e-4,
