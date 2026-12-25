@@ -346,6 +346,31 @@ def split_records_by_group(
   return train_records, val_records, test_records
 
 
+def select_group_subset(
+    records: List[Dict[str, Any]],
+    sample_fraction: float,
+    seed: int,
+) -> List[Dict[str, Any]]:
+  """Deterministically retain sample_fraction of utterance groups."""
+  if not (0.0 < sample_fraction <= 1.0):
+    raise ValueError(f"sample_fraction must be in (0.0, 1.0], got {sample_fraction}")
+  if sample_fraction >= 1.0:
+    return records
+
+  groups: Dict[str, List[Dict[str, Any]]] = {}
+  for rec in records:
+    groups.setdefault(rec["group_key"], []).append(rec)
+
+  group_keys = sorted(groups.keys())
+  rng = random.Random(seed)
+  rng.shuffle(group_keys)
+  keep_count = max(1, int(round(len(group_keys) * sample_fraction)))
+  kept: List[Dict[str, Any]] = []
+  for gk in group_keys[:keep_count]:
+    kept.extend(groups[gk])
+  return kept
+
+
 def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   dataset_dir = Path(args.dataset_dir).resolve()
   if not dataset_dir.is_dir():
@@ -391,6 +416,29 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       text_col,
       len(rows),
   )
+
+  total_csv_rows = len(rows)
+  if args.sample_fraction < 1.0:
+    if not (0.0 < args.sample_fraction <= 1.0):
+      raise ValueError(f"--sample-fraction must be in (0.0, 1.0], got {args.sample_fraction}")
+    row_groups: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+      spk = (row.get(speaker_col) or "spk0").strip() if speaker_col else "spk0"
+      ref = (row.get(audio_col) or "").strip()
+      gk = utterance_group_key(ref, spk)
+      row_groups.setdefault(gk, []).append(row)
+    all_gks = sorted(row_groups.keys())
+    rng = random.Random(args.seed)
+    rng.shuffle(all_gks)
+    keep_gks = all_gks[: max(1, int(round(len(all_gks) * args.sample_fraction)))]
+    rows = [r for gk in keep_gks for r in row_groups[gk]]
+    logger.info(
+        "Sampled %.1f%% of utterance groups (%d/%d groups -> %d CSV rows)",
+        args.sample_fraction * 100.0,
+        len(keep_gks),
+        len(all_gks),
+        len(rows),
+    )
 
   seen_audio_refs = set()
   seen_paths = set()
@@ -547,6 +595,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   total_valid = len(valid_records)
   split_manifest = {
       "seed": args.seed,
+      "sample_fraction": args.sample_fraction,
       "requested_ratios": {
           "train": round(1.0 - args.val_ratio - args.test_ratio, 4),
           "val": args.val_ratio,
@@ -596,10 +645,12 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       "dataset_dir": str(dataset_dir),
       "csv_file": str(csv_path),
       "target_sample_rate": args.target_sr,
+      "sample_fraction": args.sample_fraction,
       "multi_speaker": use_multi_speaker,
       "n_speakers": len(unique_speakers) if use_multi_speaker else 0,
       "unique_speakers_in_valid": len(unique_speakers),
-      "total_metadata_records": len(rows),
+      "total_metadata_records": total_csv_rows,
+      "sampled_metadata_records": len(rows),
       "valid_recordings": len(valid_records),
       "excluded_recordings": len(excluded_records),
       "exclusion_reasons": dict(exclusion_reasons),
@@ -696,6 +747,12 @@ def parse_args() -> argparse.Namespace:
       default=str(PROJECT_ROOT / "filelists" / "amharic_excluded_records.jsonl"),
   )
   parser.add_argument("--target-sr", type=int, default=16000)
+  parser.add_argument(
+      "--sample-fraction",
+      type=float,
+      default=1.0,
+      help="Fraction of dataset utterance groups to use (e.g. 0.10 for 10%% pilot run, 1.0 for full dataset)",
+  )
   parser.add_argument("--val-ratio", type=float, default=0.05)
   parser.add_argument("--test-ratio", type=float, default=0.05)
   parser.add_argument("--min-duration", type=float, default=0.55)

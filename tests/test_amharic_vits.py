@@ -23,6 +23,7 @@ from scripts.prepare_amharic_dataset import (
     discover_csv_file,
     resample_audio,
     resolve_audio_path,
+    select_group_subset,
     split_records_by_group,
     utterance_group_key,
 )
@@ -153,6 +154,21 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertTrue(train_g.isdisjoint(val_g))
     self.assertTrue(train_g.isdisjoint(test_g))
     self.assertTrue(val_g.isdisjoint(test_g))
+
+  def test_select_group_subset_10_percent_and_split(self):
+    records = []
+    for i in range(100):
+      gk = f"spk1::utt_{i}"
+      for suffix in ("", "_fast", "_slow"):
+        records.append({"group_key": gk, "wav_id": f"utt_{i}{suffix}"})
+    sub = select_group_subset(records, sample_fraction=0.10, seed=1234)
+    self.assertEqual(len({r["group_key"] for r in sub}), 10)
+    self.assertEqual(len(sub), 30)
+    tr, va, te = split_records_by_group(sub, val_ratio=0.05, test_ratio=0.05, seed=1234)
+    self.assertEqual(len(tr) + len(va) + len(te), 30)
+    self.assertGreater(len(tr), 0)
+    self.assertGreater(len(va), 0)
+    self.assertGreater(len(te), 0)
 
   def test_legacy_weight_norm_checkpoint_compat(self):
     with tempfile.TemporaryDirectory() as tmp:
