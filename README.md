@@ -61,3 +61,7 @@ See [inference.ipynb](inference.ipynb)
 ## Kaggle
 
 Open `kaggle_vits_training.ipynb` in Kaggle, enable internet and a GPU accelerator, and add an LJSpeech dataset (with `wavs/` and `metadata.csv`) as input. The first setup cell clones this project from GitHub into `/kaggle/working`; the next discovers the attached dataset. The notebook installs dependencies while retaining Kaggle's CUDA-matched PyTorch build, compiles the Cython alignment operation, prepares a small training split, runs data/model/gradient/checkpoint checks, starts a one-epoch smoke training run, and synthesizes a short sample. The smoke subset is for pipeline validation; use the full corpus for real training. Download or save `/kaggle/working/vits_run` and `/kaggle/working/vits_tts_project/logs/kaggle_smoke` before the Kaggle session expires.
+
+## Google Colab
+
+Open [colab_amharic_vits_training.ipynb](colab_amharic_vits_training.ipynb) in Google Colab, select a GPU runtime, and run its cells in order. Mount Google Drive to keep prepared audio, run files, and checkpoints across runtime restarts. Set `DATASET_DIR_OVERRIDE` in the dataset discovery cell to your Drive dataset folder, or upload a dataset ZIP. Full training is opt-in; set `RUN_FULL_TRAINING = True` after the smoke run succeeds. Run files are saved under `MyDrive/vits_run`, with persistent model checkpoints under `MyDrive/vits_tts_project/logs`.

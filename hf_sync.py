@@ -53,8 +53,11 @@ def sync_checkpoint_to_hf(
       files = api.list_repo_files(repo_id=repo_id, repo_type="model")
       for prefix in ("G_", "D_"):
         ckpts = sorted(
-            [f for f in files if f.startswith(prefix) and f.endswith(".pth")],
-            key=lambda f: int("".join(filter(str.isdigit, f)) or 0),
+            [
+                f for f in files
+                if f.startswith(prefix) and f.endswith(".pth") and f[len(prefix):-4].isdigit()
+            ],
+            key=lambda f: int(f[len(prefix):-4]),
         )
         for old in ckpts[:-keep_last]:
           api.delete_file(
@@ -89,10 +92,14 @@ def download_latest_from_hf(
     downloaded = False
     Path(model_dir).mkdir(parents=True, exist_ok=True)
     for prefix in ("G_", "D_"):
-      ckpts = sorted(
-          [f for f in files if f.startswith(prefix) and f.endswith(".pth")],
-          key=lambda f: int("".join(filter(str.isdigit, f)) or 0),
+      step_ckpts = sorted(
+          [
+              f for f in files
+              if f.startswith(prefix) and f.endswith(".pth") and f[len(prefix):-4].isdigit()
+          ],
+          key=lambda f: int(f[len(prefix):-4]),
       )
+      ckpts = step_ckpts or [f for f in files if f.startswith(prefix) and f.endswith(".pth")]
       if ckpts:
         latest = ckpts[-1]
         hf_hub_download(

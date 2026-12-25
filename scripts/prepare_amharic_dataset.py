@@ -303,6 +303,49 @@ def utterance_group_key(wav_id: str, speaker: Optional[str]) -> str:
   return f"{speaker or 'spk0'}::{base}"
 
 
+def split_records_by_group(
+    valid_records: List[Dict[str, Any]],
+    val_ratio: float,
+    test_ratio: float,
+    seed: int,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+  """Deterministically split valid_records into (train, val, test) grouped by utterance."""
+  if val_ratio < 0 or test_ratio < 0 or (val_ratio + test_ratio) >= 1.0:
+    raise ValueError(
+        f"val_ratio ({val_ratio}) and test_ratio ({test_ratio}) must be >= 0 and sum to < 1.0"
+    )
+
+  groups: Dict[str, List[Dict[str, Any]]] = {}
+  for rec in valid_records:
+    groups.setdefault(rec["group_key"], []).append(rec)
+
+  group_keys = sorted(groups.keys())
+  rng = random.Random(seed)
+  rng.shuffle(group_keys)
+
+  n_groups = len(group_keys)
+  val_count = max(1, int(round(n_groups * val_ratio))) if val_ratio > 0 and n_groups >= 2 else 0
+  test_count = max(1, int(round(n_groups * test_ratio))) if test_ratio > 0 and n_groups >= 3 else 0
+  if val_count + test_count >= n_groups:
+    val_count = 1 if val_ratio > 0 and n_groups >= 2 else 0
+    test_count = 1 if test_ratio > 0 and (n_groups - val_count) >= 2 else 0
+
+  val_keys = set(group_keys[:val_count])
+  test_keys = set(group_keys[val_count : val_count + test_count])
+
+  train_records: List[Dict[str, Any]] = []
+  val_records: List[Dict[str, Any]] = []
+  test_records: List[Dict[str, Any]] = []
+  for gk in group_keys:
+    if gk in val_keys:
+      val_records.extend(groups[gk])
+    elif gk in test_keys:
+      test_records.extend(groups[gk])
+    else:
+      train_records.extend(groups[gk])
+  return train_records, val_records, test_records
+
+
 def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   dataset_dir = Path(args.dataset_dir).resolve()
   if not dataset_dir.is_dir():
@@ -313,11 +356,21 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   output_audio_dir = Path(args.output_audio_dir).resolve()
   train_filelist = Path(args.train_filelist).resolve()
   val_filelist = Path(args.val_filelist).resolve()
+  test_filelist = Path(args.test_filelist).resolve()
+  split_manifest_path = Path(args.split_manifest_path).resolve()
   report_path = Path(args.report_path).resolve()
   excluded_path = Path(args.excluded_path).resolve()
   speaker_map_path = Path(args.speaker_map_path).resolve()
 
-  for p in (train_filelist, val_filelist, report_path, excluded_path, speaker_map_path):
+  for p in (
+      train_filelist,
+      val_filelist,
+      test_filelist,
+      split_manifest_path,
+      report_path,
+      excluded_path,
+      speaker_map_path,
+  ):
     p.parent.mkdir(parents=True, exist_ok=True)
 
   logger.info("Dataset dir: %s", dataset_dir)
@@ -480,25 +533,45 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
         indent=2,
     )
 
-  # Deterministic group-based train/val split (prevents augmented utterance leakage)
-  groups: Dict[str, List[Dict[str, Any]]] = {}
-  for rec in valid_records:
-    groups.setdefault(rec["group_key"], []).append(rec)
+  # Deterministic group-based train/val/test split (prevents augmented utterance leakage)
+  train_records, val_records, test_records = split_records_by_group(
+      valid_records, args.val_ratio, args.test_ratio, args.seed
+  )
+  train_groups = {r["group_key"] for r in train_records}
+  val_groups = {r["group_key"] for r in val_records}
+  test_groups = {r["group_key"] for r in test_records}
+  assert train_groups.isdisjoint(val_groups), "Data leakage between train and val!"
+  assert train_groups.isdisjoint(test_groups), "Data leakage between train and test!"
+  assert val_groups.isdisjoint(test_groups), "Data leakage between val and test!"
 
-  group_keys = sorted(groups.keys())
-  rng = random.Random(args.seed)
-  rng.shuffle(group_keys)
-
-  val_group_count = max(1, int(round(len(group_keys) * args.val_ratio)))
-  if val_group_count >= len(group_keys):
-    val_group_count = max(1, len(group_keys) // 5)
-
-  val_keys = set(group_keys[:val_group_count])
-  train_records: List[Dict[str, Any]] = []
-  val_records: List[Dict[str, Any]] = []
-  for gk in group_keys:
-    target_list = val_records if gk in val_keys else train_records
-    target_list.extend(groups[gk])
+  total_valid = len(valid_records)
+  split_manifest = {
+      "seed": args.seed,
+      "requested_ratios": {
+          "train": round(1.0 - args.val_ratio - args.test_ratio, 4),
+          "val": args.val_ratio,
+          "test": args.test_ratio,
+      },
+      "counts": {
+          "total_valid": total_valid,
+          "train": len(train_records),
+          "val": len(val_records),
+          "test": len(test_records),
+      },
+      "percentages": {
+          "train": round(100.0 * len(train_records) / total_valid, 2),
+          "val": round(100.0 * len(val_records) / total_valid, 2),
+          "test": round(100.0 * len(test_records) / total_valid, 2),
+      },
+      "group_counts": {
+          "train": len(train_groups),
+          "val": len(val_groups),
+          "test": len(test_groups),
+      },
+      "leakage_verified": True,
+  }
+  with open(split_manifest_path, "w", encoding="utf-8") as f:
+    json.dump(split_manifest, f, ensure_ascii=False, indent=2)
 
   def format_line(rec: Dict[str, Any]) -> str:
     if use_multi_speaker:
@@ -510,6 +583,8 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     f.writelines(format_line(r) for r in train_records)
   with open(val_filelist, "w", encoding="utf-8") as f:
     f.writelines(format_line(r) for r in val_records)
+  with open(test_filelist, "w", encoding="utf-8") as f:
+    f.writelines(format_line(r) for r in test_records)
 
   with open(excluded_path, "w", encoding="utf-8") as f:
     for item in excluded_records:
@@ -533,6 +608,8 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       },
       "train_record_count": len(train_records),
       "val_record_count": len(val_records),
+      "test_record_count": len(test_records),
+      "split_percentages": split_manifest["percentages"],
       "sample_rate_distribution": dict(sr_dist),
       "channel_distribution": dict(ch_dist),
       "duration_stats_sec": {
@@ -549,6 +626,8 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       "outputs": {
           "train_filelist": str(train_filelist),
           "val_filelist": str(val_filelist),
+          "test_filelist": str(test_filelist),
+          "split_manifest": str(split_manifest_path),
           "speaker_map": str(speaker_map_path),
           "excluded_log": str(excluded_path),
           "output_audio_dir": str(output_audio_dir),
@@ -562,7 +641,12 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   logger.info("  Total CSV records : %d", report["total_metadata_records"])
   logger.info("  Valid recordings  : %d", report["valid_recordings"])
   logger.info("  Excluded records  : %d %s", report["excluded_recordings"], dict(exclusion_reasons))
-  logger.info("  Train / Val split : %d / %d", len(train_records), len(val_records))
+  logger.info(
+      "  Train / Val / Test: %d (%.2f%%) / %d (%.2f%%) / %d (%.2f%%)",
+      len(train_records), split_manifest["percentages"]["train"],
+      len(val_records), split_manifest["percentages"]["val"],
+      len(test_records), split_manifest["percentages"]["test"],
+  )
   logger.info("  Speakers (valid)  : %d (multi_speaker=%s)", len(unique_speakers), use_multi_speaker)
   logger.info("  Total audio hours : %.2f h", report["duration_stats_sec"]["total_hours"])
   logger.info("  Report written to : %s", report_path)
@@ -592,6 +676,14 @@ def parse_args() -> argparse.Namespace:
       default=str(PROJECT_ROOT / "filelists" / "amharic_val.txt"),
   )
   parser.add_argument(
+      "--test-filelist",
+      default=str(PROJECT_ROOT / "filelists" / "amharic_test.txt"),
+  )
+  parser.add_argument(
+      "--split-manifest-path",
+      default=str(PROJECT_ROOT / "filelists" / "split_manifest.json"),
+  )
+  parser.add_argument(
       "--speaker-map-path",
       default=str(PROJECT_ROOT / "filelists" / "speaker_map.json"),
   )
@@ -604,7 +696,8 @@ def parse_args() -> argparse.Namespace:
       default=str(PROJECT_ROOT / "filelists" / "amharic_excluded_records.jsonl"),
   )
   parser.add_argument("--target-sr", type=int, default=16000)
-  parser.add_argument("--val-ratio", type=float, default=0.02)
+  parser.add_argument("--val-ratio", type=float, default=0.05)
+  parser.add_argument("--test-ratio", type=float, default=0.05)
   parser.add_argument("--min-duration", type=float, default=0.55)
   parser.add_argument("--max-duration", type=float, default=16.0)
   parser.add_argument("--seed", type=int, default=1234)

@@ -23,6 +23,7 @@ from scripts.prepare_amharic_dataset import (
     discover_csv_file,
     resample_audio,
     resolve_audio_path,
+    split_records_by_group,
     utterance_group_key,
 )
 from scripts.validate_config import validate_config
@@ -135,6 +136,24 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertEqual(k1, k2)
     self.assertEqual(k2, k3)
 
+  def test_split_records_by_group_three_way_no_leakage(self):
+    records = []
+    for i in range(50):
+      gk = f"spk1::utt_{i}"
+      for suffix in ("", "_fast", "_slow"):
+        records.append({"group_key": gk, "wav_id": f"utt_{i}{suffix}"})
+    train_r, val_r, test_r = split_records_by_group(records, val_ratio=0.1, test_ratio=0.1, seed=1234)
+    self.assertEqual(len(train_r) + len(val_r) + len(test_r), len(records))
+    self.assertGreater(len(train_r), 0)
+    self.assertGreater(len(val_r), 0)
+    self.assertGreater(len(test_r), 0)
+    train_g = {r["group_key"] for r in train_r}
+    val_g = {r["group_key"] for r in val_r}
+    test_g = {r["group_key"] for r in test_r}
+    self.assertTrue(train_g.isdisjoint(val_g))
+    self.assertTrue(train_g.isdisjoint(test_g))
+    self.assertTrue(val_g.isdisjoint(test_g))
+
   def test_legacy_weight_norm_checkpoint_compat(self):
     with tempfile.TemporaryDirectory() as tmp:
       ckpt = Path(tmp) / "legacy.pth"
@@ -151,15 +170,16 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original0"], legacy_sd["weight_g"]))
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original1"], legacy_sd["weight_v"]))
 
-  def test_rolling_checkpoint_prune_keeps_latest(self):
+  def test_rolling_checkpoint_prune_keeps_latest_and_preserves_best(self):
     with tempfile.TemporaryDirectory() as tmp:
       m = nn.Linear(4, 4)
       opt = torch.optim.AdamW(m.parameters(), lr=1e-3)
+      utils.save_checkpoint(m, opt, 1e-3, 1, str(Path(tmp) / "G_best.pth"))
       for step in (100, 200, 300):
         utils.save_checkpoint(m, opt, 1e-3, step // 100, str(Path(tmp) / f"G_{step}.pth"))
         utils.prune_checkpoints(tmp, "G_*.pth", keep_last=1)
       remaining = sorted(p.name for p in Path(tmp).glob("G_*.pth"))
-      self.assertEqual(remaining, ["G_300.pth"])
+      self.assertEqual(remaining, ["G_300.pth", "G_best.pth"])
       self.assertEqual(Path(utils.latest_checkpoint_path(tmp, "G_*.pth")).name, "G_300.pth")
 
   def test_monotonic_align_numpy_reference(self):

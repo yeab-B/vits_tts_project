@@ -19,6 +19,8 @@ outputs_amharic
 *.spec.pt
 filelists/amharic_train.txt
 filelists/amharic_val.txt
+filelists/amharic_test.txt
+filelists/split_manifest.json
 filelists/amharic_preprocessing_report.json
 filelists/amharic_excluded_records.jsonl
 filelists/speaker_map.json

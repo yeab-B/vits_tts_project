@@ -14,8 +14,14 @@
     "invalid_or_unreadable_audio": 733
   },
   "unsupported_characters": {},
-  "train_record_count": 13961,
-  "val_record_count": 288,
+  "train_record_count": 12821,
+  "val_record_count": 717,
+  "test_record_count": 711,
+  "split_percentages": {
+    "train": 89.98,
+    "val": 5.03,
+    "test": 4.99
+  },
   "sample_rate_distribution": {
     "16000": 12803,
     "48000": 1466,
@@ -40,6 +46,8 @@
   "outputs": {
     "train_filelist": "/home/eliora/projects/vits_tts_project/filelists/amharic_train.txt",
     "val_filelist": "/home/eliora/projects/vits_tts_project/filelists/amharic_val.txt",
+    "test_filelist": "/home/eliora/projects/vits_tts_project/filelists/amharic_test.txt",
+    "split_manifest": "/home/eliora/projects/vits_tts_project/filelists/split_manifest.json",
     "speaker_map": "/home/eliora/projects/vits_tts_project/filelists/speaker_map.json",
     "excluded_log": "/home/eliora/projects/vits_tts_project/filelists/amharic_excluded_records.jsonl",
     "output_audio_dir": "/home/eliora/projects/vits_tts_project/prepared_amharic_wavs"

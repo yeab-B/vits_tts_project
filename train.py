@@ -1,6 +1,8 @@
 """Unified single-speaker and multi-speaker VITS trainer."""
 
 import glob
+import json
+import math
 import os
 
 import torch
@@ -10,7 +12,6 @@ from torch.utils.tensorboard import SummaryWriter
 import torch.distributed as dist
 import torch.multiprocessing as mp
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.cuda.amp import autocast, GradScaler
 
 import commons
 import hf_sync
@@ -168,38 +169,74 @@ def run(rank, n_gpus, hps):
         scheduler_d = torch.optim.lr_scheduler.ExponentialLR(
             optim_d, gamma=hps.train.lr_decay, last_epoch=epoch_start - 2
         )
-        scaler = GradScaler(enabled=hps.train.fp16_run)
+        scaler = torch.amp.GradScaler("cuda", enabled=hps.train.fp16_run)
+        best_meta_path = os.path.join(hps.model_dir, "best_metric.json")
+        best_val_mel = float("inf")
+        if os.path.isfile(best_meta_path):
+            try:
+                with open(best_meta_path, "r", encoding="utf-8") as f:
+                    best_val_mel = float(json.load(f).get("best_val_mel", float("inf")))
+            except Exception:
+                pass
 
         for epoch in range(epoch_start, hps.train.epochs + 1):
-            train_and_evaluate(
-                rank, epoch, hps, use_speakers,
-                [net_g, net_d], [optim_g, optim_d],
-                [scheduler_g, scheduler_d], scaler,
-                [train_loader, eval_loader], logger,
-                [writer, writer_eval] if rank == 0 else None,
-            )
+            try:
+                train_and_evaluate(
+                    rank, epoch, hps, use_speakers,
+                    [net_g, net_d], [optim_g, optim_d],
+                    [scheduler_g, scheduler_d], scaler,
+                    [train_loader, eval_loader], logger,
+                    [writer, writer_eval] if rank == 0 else None,
+                )
+            except torch.cuda.OutOfMemoryError as exc:
+                raise RuntimeError(
+                    f"CUDA out of memory at epoch {epoch} (batch_size={hps.train.batch_size}). "
+                    "Reduce train.batch_size (e.g. 16 -> 8 or 4) and restart."
+                ) from exc
             scheduler_g.step()
             scheduler_d.step()
-            if rank == 0 and getattr(hps.train, "save_every_epoch", True):
-                keep_last = int(getattr(hps.train, "keep_last_checkpoints", 1))
-                g_ckpt_path = os.path.join(hps.model_dir, f"G_{global_step}.pth")
-                d_ckpt_path = os.path.join(hps.model_dir, f"D_{global_step}.pth")
-                utils.save_checkpoint(
-                    net_g, optim_g, hps.train.learning_rate, epoch + 1, g_ckpt_path,
+            if rank == 0:
+                val_metrics = evaluate(
+                    hps, net_g, eval_loader, writer_eval, use_speakers, rank, epoch=epoch, logger=logger
                 )
-                utils.save_checkpoint(
-                    net_d, optim_d, hps.train.learning_rate, epoch + 1, d_ckpt_path,
-                )
-                utils.prune_checkpoints(hps.model_dir, "G_*.pth", keep_last=keep_last)
-                utils.prune_checkpoints(hps.model_dir, "D_*.pth", keep_last=keep_last)
-                if hf_repo_id:
-                    hf_sync.sync_checkpoint_to_hf(
-                        hf_repo_id,
-                        g_ckpt_path,
-                        d_ckpt_path,
-                        config_path=os.path.join(hps.model_dir, "config.json"),
-                        keep_last=keep_last,
+                if val_metrics["val/loss_mel"] < best_val_mel:
+                    best_val_mel = val_metrics["val/loss_mel"]
+                    utils.save_checkpoint(
+                        net_g, optim_g, hps.train.learning_rate, epoch + 1,
+                        os.path.join(hps.model_dir, "G_best.pth"),
                     )
+                    utils.save_checkpoint(
+                        net_d, optim_d, hps.train.learning_rate, epoch + 1,
+                        os.path.join(hps.model_dir, "D_best.pth"),
+                    )
+                    with open(best_meta_path, "w", encoding="utf-8") as f:
+                        json.dump(
+                            {"best_val_mel": best_val_mel, "epoch": epoch, "global_step": global_step},
+                            f,
+                            indent=2,
+                        )
+                    logger.info("New best validation mel loss: %.4f (epoch %d)", best_val_mel, epoch)
+
+                if getattr(hps.train, "save_every_epoch", True):
+                    keep_last = int(getattr(hps.train, "keep_last_checkpoints", 1))
+                    g_ckpt_path = os.path.join(hps.model_dir, f"G_{global_step}.pth")
+                    d_ckpt_path = os.path.join(hps.model_dir, f"D_{global_step}.pth")
+                    utils.save_checkpoint(
+                        net_g, optim_g, hps.train.learning_rate, epoch + 1, g_ckpt_path,
+                    )
+                    utils.save_checkpoint(
+                        net_d, optim_d, hps.train.learning_rate, epoch + 1, d_ckpt_path,
+                    )
+                    utils.prune_checkpoints(hps.model_dir, "G_*.pth", keep_last=keep_last)
+                    utils.prune_checkpoints(hps.model_dir, "D_*.pth", keep_last=keep_last)
+                    if hf_repo_id:
+                        hf_sync.sync_checkpoint_to_hf(
+                            hf_repo_id,
+                            g_ckpt_path,
+                            d_ckpt_path,
+                            config_path=os.path.join(hps.model_dir, "config.json"),
+                            keep_last=keep_last,
+                        )
     finally:
         if writer is not None:
             writer.close()
@@ -239,7 +276,7 @@ def train_and_evaluate(
         x, x_lengths, spec, spec_lengths, y, y_lengths, speakers = _move_batch_to_device(
             batch, rank, use_speakers
         )
-        with autocast(enabled=hps.train.fp16_run):
+        with torch.amp.autocast("cuda", enabled=hps.train.fp16_run):
             model_inputs = (x, x_lengths, spec, spec_lengths)
             if speakers is not None:
                 model_inputs += (speakers,)
@@ -262,10 +299,12 @@ def train_and_evaluate(
                 y, ids_slice * hps.data.hop_length, hps.train.segment_size
             )
             y_d_hat_r, y_d_hat_g, _, _ = net_d(y, y_hat.detach())
-            with autocast(enabled=False):
+            with torch.amp.autocast("cuda", enabled=False):
                 loss_disc, losses_disc_r, losses_disc_g = discriminator_loss(
                     y_d_hat_r, y_d_hat_g
                 )
+        if not torch.isfinite(loss_disc):
+            raise FloatingPointError(f"Non-finite discriminator loss at step {global_step}: {loss_disc.item()}")
 
         optim_d.zero_grad(set_to_none=True)
         scaler.scale(loss_disc).backward()
@@ -273,15 +312,21 @@ def train_and_evaluate(
         grad_norm_d = commons.clip_grad_value_(net_d.parameters(), None)
         scaler.step(optim_d)
 
-        with autocast(enabled=hps.train.fp16_run):
+        with torch.amp.autocast("cuda", enabled=hps.train.fp16_run):
             y_d_hat_r, y_d_hat_g, fmap_r, fmap_g = net_d(y, y_hat)
-            with autocast(enabled=False):
+            with torch.amp.autocast("cuda", enabled=False):
                 loss_dur = l_length.float().sum()
                 loss_mel = F.l1_loss(y_mel, y_hat_mel) * hps.train.c_mel
                 loss_kl = kl_loss(z_p, logs_q, m_p, logs_p, z_mask) * hps.train.c_kl
                 loss_fm = feature_loss(fmap_r, fmap_g)
                 loss_gen, losses_gen = generator_loss(y_d_hat_g)
                 loss_gen_all = loss_gen + loss_fm + loss_mel + loss_dur + loss_kl
+        if not torch.isfinite(loss_gen_all):
+            raise FloatingPointError(
+                f"Non-finite generator loss at step {global_step}: "
+                f"gen={loss_gen.item()}, fm={loss_fm.item()}, mel={loss_mel.item()}, "
+                f"dur={loss_dur.item()}, kl={loss_kl.item()}"
+            )
 
         optim_g.zero_grad(set_to_none=True)
         scaler.scale(loss_gen_all).backward()
@@ -319,9 +364,24 @@ def train_and_evaluate(
                     "all/attn": utils.plot_alignment_to_numpy(attn[0, 0].detach().cpu().numpy()),
                 }
                 utils.summarize(writer, global_step, images=image_dict, scalars=scalar_dict)
+                utils.append_jsonl_record(
+                    os.path.join(hps.model_dir, "train_history.jsonl"),
+                    {
+                        "epoch": epoch,
+                        "global_step": global_step,
+                        "lr": float(lr),
+                        "loss_disc": float(loss_disc.item()),
+                        "loss_gen": float(loss_gen.item()),
+                        "loss_fm": float(loss_fm.item()),
+                        "loss_mel": float(loss_mel.item()),
+                        "loss_dur": float(loss_dur.item()),
+                        "loss_kl": float(loss_kl.item()),
+                        "loss_gen_all": float(loss_gen_all.item()),
+                    },
+                )
 
-            if global_step % hps.train.eval_interval == 0:
-                evaluate(hps, net_g, eval_loader, writer_eval, use_speakers, rank)
+            if global_step > 0 and global_step % hps.train.eval_interval == 0:
+                evaluate(hps, net_g, eval_loader, writer_eval, use_speakers, rank, epoch=epoch, logger=logger)
                 keep_last = int(getattr(hps.train, "keep_last_checkpoints", 1))
                 utils.save_checkpoint(
                     net_g, optim_g, hps.train.learning_rate, epoch,
@@ -339,50 +399,100 @@ def train_and_evaluate(
         logger.info("====> Epoch: %s", epoch)
 
 
-def evaluate(hps, generator, eval_loader, writer_eval, use_speakers, rank):
+def evaluate(hps, generator, eval_loader, writer_eval, use_speakers, rank, epoch=None, logger=None):
     if eval_loader is None or len(eval_loader) == 0:
         raise RuntimeError("Validation loader is empty; check data.validation_files.")
     generator.eval()
+    gen_module = generator.module if hasattr(generator, "module") else generator
+    total_mel = 0.0
+    total_kl = 0.0
+    total_dur = 0.0
+    n_batches = 0
+    image_dict = {}
+    audio_dict = {}
+
     try:
         with torch.no_grad():
-            batch = next(iter(eval_loader))
-            x, x_lengths, spec, spec_lengths, y, y_lengths, speakers = _move_batch_to_device(
-                batch, rank, use_speakers
-            )
-            x, x_lengths, spec, spec_lengths, y, y_lengths = (
-                value[:1] for value in (x, x_lengths, spec, spec_lengths, y, y_lengths)
-            )
-            if speakers is not None:
-                speakers = speakers[:1]
-                y_hat, attn, mask, *_ = generator.module.infer(
-                    x, x_lengths, speakers, max_len=1000
+            for batch_idx, batch in enumerate(eval_loader):
+                x, x_lengths, spec, spec_lengths, y, y_lengths, speakers = _move_batch_to_device(
+                    batch, rank, use_speakers
                 )
-            else:
-                y_hat, attn, mask, *_ = generator.module.infer(x, x_lengths, max_len=1000)
+                model_inputs = (x, x_lengths, spec, spec_lengths)
+                if speakers is not None:
+                    model_inputs += (speakers,)
+                y_hat_seg, l_length, attn, ids_slice, x_mask, z_mask, latents = gen_module(*model_inputs)
+                _, z_p, m_p, logs_p, _, logs_q = latents
 
-            y_hat_lengths = mask.sum([1, 2]).long() * hps.data.hop_length
-            mel = spec_to_mel_torch(
-                spec, hps.data.filter_length, hps.data.n_mel_channels,
-                hps.data.sampling_rate, hps.data.mel_fmin, hps.data.mel_fmax,
+                mel_full = spec_to_mel_torch(
+                    spec, hps.data.filter_length, hps.data.n_mel_channels,
+                    hps.data.sampling_rate, hps.data.mel_fmin, hps.data.mel_fmax,
+                )
+                y_mel = commons.slice_segments(
+                    mel_full, ids_slice, hps.train.segment_size // hps.data.hop_length
+                )
+                y_hat_mel_seg = mel_spectrogram_torch(
+                    y_hat_seg.squeeze(1).float(), hps.data.filter_length,
+                    hps.data.n_mel_channels, hps.data.sampling_rate,
+                    hps.data.hop_length, hps.data.win_length,
+                    hps.data.mel_fmin, hps.data.mel_fmax,
+                )
+                b_mel = F.l1_loss(y_mel, y_hat_mel_seg).item() * hps.train.c_mel
+                b_kl = kl_loss(z_p, logs_q, m_p, logs_p, z_mask).item() * hps.train.c_kl
+                b_dur = l_length.float().sum().item()
+                if not (math.isfinite(b_mel) and math.isfinite(b_kl) and math.isfinite(b_dur)):
+                    raise FloatingPointError("Non-finite validation metric detected.")
+                total_mel += b_mel
+                total_kl += b_kl
+                total_dur += b_dur
+                n_batches += 1
+
+                if batch_idx == 0:
+                    x1, x_len1, y1, y_len1 = x[:1], x_lengths[:1], y[:1], y_lengths[:1]
+                    spk1 = speakers[:1] if speakers is not None else None
+                    if spk1 is not None:
+                        y_hat_inf, _, mask_inf, *_ = gen_module.infer(x1, x_len1, spk1, max_len=1000)
+                    else:
+                        y_hat_inf, _, mask_inf, *_ = gen_module.infer(x1, x_len1, max_len=1000)
+                    y_hat_lengths = mask_inf.sum([1, 2]).long() * hps.data.hop_length
+                    y_hat_mel_inf = mel_spectrogram_torch(
+                        y_hat_inf.squeeze(1).float(), hps.data.filter_length,
+                        hps.data.n_mel_channels, hps.data.sampling_rate,
+                        hps.data.hop_length, hps.data.win_length,
+                        hps.data.mel_fmin, hps.data.mel_fmax,
+                    )
+                    image_dict = {"gen/mel": utils.plot_spectrogram_to_numpy(y_hat_mel_inf[0].cpu().numpy())}
+                    audio_dict = {"gen/audio": y_hat_inf[0, :, :y_hat_lengths[0]]}
+                    if global_step == 0:
+                        image_dict["gt/mel"] = utils.plot_spectrogram_to_numpy(mel_full[0].cpu().numpy())
+                        audio_dict["gt/audio"] = y1[0, :, :y_len1[0]]
+
+        metrics = {
+            "val/loss_mel": total_mel / max(1, n_batches),
+            "val/loss_kl": total_kl / max(1, n_batches),
+            "val/loss_dur": total_dur / max(1, n_batches),
+        }
+        metrics["val/loss_total"] = metrics["val/loss_mel"] + metrics["val/loss_kl"] + metrics["val/loss_dur"]
+
+        if writer_eval is not None:
+            utils.summarize(
+                writer=writer_eval,
+                global_step=global_step,
+                scalars=metrics,
+                images=image_dict,
+                audios=audio_dict,
+                audio_sampling_rate=hps.data.sampling_rate,
             )
-            y_hat_mel = mel_spectrogram_torch(
-                y_hat.squeeze(1).float(), hps.data.filter_length,
-                hps.data.n_mel_channels, hps.data.sampling_rate,
-                hps.data.hop_length, hps.data.win_length,
-                hps.data.mel_fmin, hps.data.mel_fmax,
-            )
-        image_dict = {"gen/mel": utils.plot_spectrogram_to_numpy(y_hat_mel[0].cpu().numpy())}
-        audio_dict = {"gen/audio": y_hat[0, :, :y_hat_lengths[0]]}
-        if global_step == 0:
-            image_dict["gt/mel"] = utils.plot_spectrogram_to_numpy(mel[0].cpu().numpy())
-            audio_dict["gt/audio"] = y[0, :, :y_lengths[0]]
-        utils.summarize(
-            writer=writer_eval,
-            global_step=global_step,
-            images=image_dict,
-            audios=audio_dict,
-            audio_sampling_rate=hps.data.sampling_rate,
+        utils.append_jsonl_record(
+            os.path.join(hps.model_dir, "val_history.jsonl"),
+            {"epoch": epoch, "global_step": global_step, **metrics},
         )
+        if logger is not None:
+            logger.info(
+                "Validation (epoch=%s, step=%d): mel=%.4f, kl=%.4f, dur=%.4f, total=%.4f",
+                epoch, global_step, metrics["val/loss_mel"], metrics["val/loss_kl"],
+                metrics["val/loss_dur"], metrics["val/loss_total"],
+            )
+        return metrics
     finally:
         generator.train()
 

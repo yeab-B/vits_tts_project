@@ -70,18 +70,30 @@ def save_checkpoint(model, optimizer, learning_rate, iteration, checkpoint_path)
   os.replace(tmp_path, checkpoint_path)
 
 
+def _is_step_checkpoint(path):
+  stem = os.path.splitext(os.path.basename(path))[0]
+  parts = stem.split("_", 1)
+  return len(parts) == 2 and parts[1].isdigit()
+
+
 def prune_checkpoints(dir_path, regex="G_*.pth", keep_last=1):
   if keep_last <= 0:
     return
-  f_list = glob.glob(os.path.join(dir_path, regex))
+  f_list = [f for f in glob.glob(os.path.join(dir_path, regex)) if _is_step_checkpoint(f)]
   if len(f_list) <= keep_last:
     return
-  f_list.sort(key=lambda f: int("".join(filter(str.isdigit, os.path.basename(f))) or 0))
+  f_list.sort(key=lambda f: int(os.path.splitext(os.path.basename(f))[0].split("_", 1)[1]))
   for old_path in f_list[:-keep_last]:
     try:
       os.remove(old_path)
     except OSError as exc:
       logger.warning("Could not remove old checkpoint %s: %s", old_path, exc)
+
+
+def append_jsonl_record(path, record):
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def summarize(writer, global_step, scalars={}, histograms={}, images={}, audios={}, audio_sampling_rate=22050):
@@ -96,10 +108,12 @@ def summarize(writer, global_step, scalars={}, histograms={}, images={}, audios=
 
 
 def latest_checkpoint_path(dir_path, regex="G_*.pth"):
-  f_list = glob.glob(os.path.join(dir_path, regex))
+  all_matches = glob.glob(os.path.join(dir_path, regex))
+  step_matches = [f for f in all_matches if _is_step_checkpoint(f)]
+  f_list = step_matches if step_matches else all_matches
   if not f_list:
     raise FileNotFoundError("No checkpoint matching {} in {}".format(regex, dir_path))
-  f_list.sort(key=lambda f: int("".join(filter(str.isdigit, f))))
+  f_list.sort(key=lambda f: int("".join(filter(str.isdigit, os.path.basename(f))) or 0))
   x = f_list[-1]
   print(x)
   return x
