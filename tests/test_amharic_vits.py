@@ -1,5 +1,6 @@
 """Comprehensive automated tests for Amharic VITS."""
 
+import json
 import importlib.util
 from pathlib import Path
 import sys
@@ -17,6 +18,7 @@ if str(PROJECT_ROOT) not in sys.path:
   sys.path.insert(0, str(PROJECT_ROOT))
 
 import utils
+from scripts.analyze_training_progress import analyze_model_dir
 from scripts.prepare_amharic_dataset import (
     detect_columns,
     discover_audio_dir,
@@ -197,6 +199,28 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       remaining = sorted(p.name for p in Path(tmp).glob("G_*.pth"))
       self.assertEqual(remaining, ["G_300.pth", "G_best.pth"])
       self.assertEqual(Path(utils.latest_checkpoint_path(tmp, "G_*.pth")).name, "G_300.pth")
+
+  def test_analyze_training_progress_detects_best_and_overfitting(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      mdir = Path(tmp)
+      train_rows = [
+          {"epoch": 1, "loss_mel": 30.0, "loss_kl": 2.0, "loss_dur": 1.0, "loss_disc": 2.5, "loss_gen": 2.5},
+          {"epoch": 2, "loss_mel": 20.0, "loss_kl": 1.5, "loss_dur": 0.8, "loss_disc": 2.2, "loss_gen": 2.4},
+          {"epoch": 3, "loss_mel": 15.0, "loss_kl": 1.2, "loss_dur": 0.6, "loss_disc": 2.0, "loss_gen": 2.3},
+      ]
+      val_rows = [
+          {"epoch": 1, "global_step": 10, "val/loss_mel": 28.0, "val/loss_kl": 1.8, "val/loss_dur": 0.9, "val/loss_total": 30.7, "sample_duration_s": 2.0, "sample_rms": 0.05},
+          {"epoch": 2, "global_step": 20, "val/loss_mel": 19.0, "val/loss_kl": 1.4, "val/loss_dur": 0.7, "val/loss_total": 21.1, "sample_duration_s": 2.1, "sample_rms": 0.06},
+          {"epoch": 3, "global_step": 30, "val/loss_mel": 22.0, "val/loss_kl": 1.3, "val/loss_dur": 0.7, "val/loss_total": 24.0, "sample_duration_s": 2.2, "sample_rms": 0.06},
+      ]
+      (mdir / "train_history.jsonl").write_text("\n".join(json.dumps(r) for r in train_rows) + "\n", encoding="utf-8")
+      (mdir / "val_history.jsonl").write_text("\n".join(json.dumps(r) for r in val_rows) + "\n", encoding="utf-8")
+      report = analyze_model_dir(mdir)
+      self.assertEqual(report["best_epoch"], 2)
+      self.assertEqual(report["best_val_mel"], 19.0)
+      self.assertTrue(report["overfitting_warning"])
+      self.assertEqual(report["kl_status"], "healthy")
+      self.assertTrue(Path(report["plot_path"]).is_file())
 
   def test_monotonic_align_numpy_reference(self):
     from monotonic_align import maximum_path_numpy

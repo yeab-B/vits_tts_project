@@ -5,6 +5,8 @@ import json
 import math
 import os
 
+import numpy as np
+from scipy.io import wavfile
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
@@ -461,10 +463,32 @@ def evaluate(hps, generator, eval_loader, writer_eval, use_speakers, rank, epoch
                         hps.data.mel_fmin, hps.data.mel_fmax,
                     )
                     image_dict = {"gen/mel": utils.plot_spectrogram_to_numpy(y_hat_mel_inf[0].cpu().numpy())}
-                    audio_dict = {"gen/audio": y_hat_inf[0, :, :y_hat_lengths[0]]}
+                    gen_wav_tensor = y_hat_inf[0, :, :y_hat_lengths[0]]
+                    audio_dict = {"gen/audio": gen_wav_tensor}
+                    sample_audio_np = gen_wav_tensor.squeeze(0).detach().cpu().float().numpy()
                     if global_step == 0:
                         image_dict["gt/mel"] = utils.plot_spectrogram_to_numpy(mel_full[0].cpu().numpy())
                         audio_dict["gt/audio"] = y1[0, :, :y_len1[0]]
+                        gt_np = y1[0, :, :y_len1[0]].squeeze(0).detach().cpu().float().numpy()
+                        val_samples_dir = os.path.join(hps.model_dir, "val_samples")
+                        os.makedirs(val_samples_dir, exist_ok=True)
+                        gt_path = os.path.join(val_samples_dir, "gt_reference.wav")
+                        if not os.path.exists(gt_path) and gt_np.size > 0:
+                            wavfile.write(gt_path, hps.data.sampling_rate, np.clip(np.round(gt_np * 32767.0), -32768, 32767).astype(np.int16))
+
+        sample_meta = {}
+        if epoch is not None and "sample_audio_np" in locals() and sample_audio_np.size > 0:
+            val_samples_dir = os.path.join(hps.model_dir, "val_samples")
+            os.makedirs(val_samples_dir, exist_ok=True)
+            sample_wav_path = os.path.join(val_samples_dir, f"epoch_{int(epoch):04d}.wav")
+            peak = float(np.max(np.abs(sample_audio_np)))
+            scaled = sample_audio_np * (0.99 / peak) if peak > 0.99 else sample_audio_np
+            wavfile.write(sample_wav_path, hps.data.sampling_rate, np.clip(np.round(scaled * 32767.0), -32768, 32767).astype(np.int16))
+            sample_meta = {
+                "sample_wav": sample_wav_path,
+                "sample_duration_s": round(float(sample_audio_np.size) / float(hps.data.sampling_rate), 3),
+                "sample_rms": round(float(np.sqrt(np.mean(sample_audio_np ** 2))), 4),
+            }
 
         metrics = {
             "val/loss_mel": total_mel / max(1, n_batches),
@@ -484,7 +508,7 @@ def evaluate(hps, generator, eval_loader, writer_eval, use_speakers, rank, epoch
             )
         utils.append_jsonl_record(
             os.path.join(hps.model_dir, "val_history.jsonl"),
-            {"epoch": epoch, "global_step": global_step, **metrics},
+            {"epoch": epoch, "global_step": global_step, **metrics, **sample_meta},
         )
         if logger is not None:
             logger.info(
