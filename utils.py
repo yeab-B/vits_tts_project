@@ -21,13 +21,9 @@ def load_checkpoint(checkpoint_path, model, optimizer=None):
   checkpoint_dict = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
   iteration = checkpoint_dict['iteration']
   learning_rate = checkpoint_dict['learning_rate']
-  if optimizer is not None:
-    optimizer.load_state_dict(checkpoint_dict['optimizer'])
   saved_state_dict = checkpoint_dict['model']
-  if hasattr(model, 'module'):
-    state_dict = model.module.state_dict()
-  else:
-    state_dict = model.state_dict()
+  target = model.module if hasattr(model, 'module') else model
+  state_dict = target.state_dict()
   # Map legacy torch.nn.utils.weight_norm keys (weight_g/weight_v) to parametrizations if needed
   remapped_state_dict = {}
   for k, v in saved_state_dict.items():
@@ -39,17 +35,16 @@ def load_checkpoint(checkpoint_path, model, optimizer=None):
       remapped_state_dict[prefix + "parametrizations.weight.original1"] = v
     else:
       remapped_state_dict[k] = v
-  new_state_dict= {}
-  for k, v in state_dict.items():
-    try:
-      new_state_dict[k] = remapped_state_dict[k]
-    except:
-      logger.info("%s is not in the checkpoint" % k)
-      new_state_dict[k] = v
-  if hasattr(model, 'module'):
-    model.module.load_state_dict(new_state_dict)
-  else:
-    model.load_state_dict(new_state_dict)
+  # Refuse partial or foreign checkpoints: missing weights would stay random.
+  missing = sorted(set(state_dict) - set(remapped_state_dict))
+  unexpected = sorted(set(remapped_state_dict) - set(state_dict))
+  if missing or unexpected:
+    raise ValueError(
+        "Checkpoint {} does not match the model: {} missing (e.g. {}), {} unexpected (e.g. {})".format(
+            checkpoint_path, len(missing), missing[:3], len(unexpected), unexpected[:3]))
+  target.load_state_dict(remapped_state_dict)
+  if optimizer is not None:
+    optimizer.load_state_dict(checkpoint_dict['optimizer'])
   logger.info("Loaded checkpoint '{}' (iteration {})" .format(
     checkpoint_path, iteration))
   return model, optimizer, learning_rate, iteration

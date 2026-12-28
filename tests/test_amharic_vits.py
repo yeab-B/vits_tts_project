@@ -188,6 +188,17 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original0"], legacy_sd["weight_g"]))
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original1"], legacy_sd["weight_v"]))
 
+  def test_load_checkpoint_rejects_partial_or_foreign_weights(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      ckpt = Path(tmp) / "bad.pth"
+      model = nn.Linear(4, 4)
+      before = model.weight.detach().clone()
+      for state in ({"bias": torch.zeros(4)}, {**model.state_dict(), "extra": torch.zeros(1)}):
+        torch.save({"model": state, "iteration": 1, "learning_rate": 1e-4}, ckpt)
+        with self.assertRaises(ValueError):
+          utils.load_checkpoint(str(ckpt), model, None)
+      self.assertTrue(torch.equal(model.weight, before))
+
   def test_rolling_checkpoint_prune_keeps_latest_and_preserves_best(self):
     with tempfile.TemporaryDirectory() as tmp:
       m = nn.Linear(4, 4)
