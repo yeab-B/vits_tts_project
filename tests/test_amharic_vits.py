@@ -120,6 +120,22 @@ class TestAmharicTextSupport(unittest.TestCase):
       seq = text_to_sequence(s, ["amharic_cleaners"])
       self.assertEqual(sequence_to_text(seq), s)
 
+  def test_numbers_and_abbreviations_are_spelled_out(self):
+    cases = {
+        "25": "ሃያ አምስት",
+        "፲፪": "አስራ ሁለት",
+        "፳፻፲፯": "ሁለት ሺህ አስራ ሰባት",
+        "1,500": "አንድ ሺህ አምስት መቶ",
+        "3.5%": "ሶስት ነጥብ አምስት በመቶ",
+        "5ኛ": "አምስተኛ",
+        "09": "ዜሮ ዘጠኝ",
+        "በ2017 ዓ.ም": "በሁለት ሺህ አስራ ሰባት ዓመተ ምህረት",
+        "ዶ/ር": "ዶክተር",
+    }
+    for raw, expected in cases.items():
+      self.assertEqual(amharic_cleaners(raw), expected, raw)
+      self.assertEqual(find_unsupported_symbols(raw, ["amharic_cleaners"]), [])
+
   def test_unknown_symbol_raises_value_error(self):
     with self.assertRaises(ValueError):
       text_to_sequence("ሰላም 😀", ["amharic_cleaners"])
