@@ -37,6 +37,8 @@ def analyze_model_dir(model_dir: Path, output_dir: Optional[Path] = None) -> Dic
 
   epochs = sorted(val_by_epoch.keys())
   epoch_summary: List[Dict[str, Any]] = []
+  prev_val_mel: Optional[float] = None
+  best_so_far = float("inf")
   for ep in epochs:
     vr = val_by_epoch[ep]
     trs = train_by_epoch.get(ep, [])
@@ -45,12 +47,22 @@ def analyze_model_dir(model_dir: Path, output_dir: Optional[Path] = None) -> Dic
     train_dur = sum(x["loss_dur"] for x in trs) / len(trs) if trs else None
     train_disc = sum(x["loss_disc"] for x in trs) / len(trs) if trs else None
     train_gen = sum(x["loss_gen"] for x in trs) / len(trs) if trs else None
+    val_mel = round(float(vr["val/loss_mel"]), 4)
+    delta_prev = round(val_mel - prev_val_mel, 4) if prev_val_mel is not None else None
+    improved = (delta_prev < 0) if delta_prev is not None else True
+    is_new_best = val_mel < best_so_far
+    if is_new_best:
+      best_so_far = val_mel
+    prev_val_mel = val_mel
     epoch_summary.append(
         {
             "epoch": ep,
             "global_step": vr.get("global_step"),
             "train_mel": round(train_mel, 4) if train_mel is not None else None,
-            "val_mel": round(float(vr["val/loss_mel"]), 4),
+            "val_mel": val_mel,
+            "val_mel_delta_vs_prev": delta_prev,
+            "improved_vs_prev": improved,
+            "is_new_best": is_new_best,
             "train_kl": round(train_kl, 4) if train_kl is not None else None,
             "val_kl": round(float(vr["val/loss_kl"]), 4),
             "train_dur": round(train_dur, 4) if train_dur is not None else None,
@@ -235,12 +247,14 @@ def main() -> None:
   for item in report["scientific_summary"]["findings"]:
     print(" -", item)
   print("Recommendation:", report["scientific_summary"]["recommendation"])
-  print("\nEpoch | Train Mel | Val Mel | Val KL | Val Dur | Sample Dur(s) | Sample RMS")
+  print("\nEpoch | Train Mel | Val Mel | Delta   | Best? | Val KL | Val Dur | Sample Dur(s) | Sample RMS")
   for r in report["epoch_summary"]:
     t_mel = f"{r['train_mel']:.4f}" if r["train_mel"] is not None else "  N/A "
+    d_mel = f"{r['val_mel_delta_vs_prev']:+.4f}" if r["val_mel_delta_vs_prev"] is not None else "   N/A "
+    b_tag = " YES " if r["is_new_best"] else "  no "
     s_dur = f"{r['sample_duration_s']:.2f}" if r["sample_duration_s"] is not None else " N/A"
     s_rms = f"{r['sample_rms']:.4f}" if r["sample_rms"] is not None else "  N/A "
-    print(f"{r['epoch']:5d} | {t_mel:>9} | {r['val_mel']:7.4f} | {r['val_kl']:6.4f} | {r['val_dur']:7.4f} | {s_dur:>13} | {s_rms:>10}")
+    print(f"{r['epoch']:5d} | {t_mel:>9} | {r['val_mel']:7.4f} | {d_mel:>7} | {b_tag} | {r['val_kl']:6.4f} | {r['val_dur']:7.4f} | {s_dur:>13} | {s_rms:>10}")
 
 
 if __name__ == "__main__":

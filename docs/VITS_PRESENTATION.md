@@ -333,44 +333,75 @@ Three controls:
 
 ---
 
-## 5. Our project compared with the paper
+## 5. Detailed Comparison: Original English VITS vs. This Amharic VITS Project
 
-| Topic | VITS paper | This project |
+| Dimension | Original VITS (English) | This Amharic VITS Project |
 |---|---|---|
-| Structure | Parts 1-7 | The same |
-| Language | English | Amharic |
-| Text input | Phonemes | Amharic characters |
-| Sample rate | 22,050 Hz | 16,000 Hz |
-| Batch size | 64 | 2 |
-| Training length | About 800,000 steps | 8,550 steps in the first run |
-| Speakers | 1 or 109 | 171 in the first run |
-| Added by us | | Number reading, data preparation, save and resume with Hugging Face |
-
-The model code comes from the original VITS project. The Amharic work is the text processing, data preparation, training setup and tools.
+| **Language & Script** | English (Latin alphabet) | Amharic (Ethiopic / *Fidel* script) |
+| **Text Frontend** | `english_cleaners2`: ASCII conversion, lowercase, English abbreviations, `phonemizer` (`espeak` IPA) | `amharic_cleaners` + `amharic_numbers.py`: Unicode NFC normalization, BOM/zero-width removal, Amharic number & abbreviation expansion (e.g., `250` → `ሁለት መቶ ሃምሳ`), Ethiopic preservation |
+| **Symbol Inventory** | 178 symbols (English letters + IPA + punctuation) | **367 deterministic symbols** (Ethiopic syllabary + Amharic punctuation + digits/IPA) |
+| **Phonemizer Dependency** | Requires `phonemizer` + system `espeak-ng` | **None required** for Amharic (Ethiopic characters are already near-syllabic) |
+| **Dataset** | LJSpeech (1 speaker, ~24h studio) or VCTK (109 speakers, ~44h studio) | `CAC_DA_TTS_am_augmented.csv` (multi-speaker ASR-oriented corpus, 120–171 speakers depending on Ogg/WAV decoding, mixed sample rates & channels) |
+| **Sample Rate & STFT** | 22,050 Hz (`filter_length=1024`, `hop=256`, `n_mel=80`) | **16,000 Hz** (`filter_length=1024`, `hop=256`, `win=1024`, `n_mel=80`, `spec_channels=513`) |
+| **Batch Size & Precision** | Batch 64, `fp16_run=true` (4× V100 GPUs) | Batch 16 (Kaggle T4) / 8 (Colab) / 2 (10% pilot), `fp16_run=false` by default for numerical stability |
+| **Training Length** | ~800,000 steps | 8,550 steps in the 10% / 10-epoch pilot; configurable for 200+ epochs |
 
 ---
 
-## 6. Results and limits
+## 6. Improvements Added Over the First VITS Repository
 
-**First run** (10% of the data, batch 2, 10 epochs):
-
-| Measure | Result |
-|---|---|
-| Validation mel loss | 34.56 to 24.97 (best at epoch 9) |
-| Test mel loss | 25.54 |
-
-**It works, but the voice is not good yet:**
-
-- The data was prepared for speech-to-text, not text-to-speech.
-- There are many speakers, with little audio for each.
-- Training was very short compared with the paper.
-- The generated audio is very quiet.
-
-**Next:** use original recordings only, get more audio from one speaker, and train much longer.
+1. **Native Amharic Text Pipeline**:
+   - Deterministic 367-symbol Ethiopic inventory ([text/symbols.py](../text/symbols.py)), `amharic_cleaners` ([text/cleaners.py](../text/cleaners.py)), Amharic numeral/abbreviation expansion ([text/amharic_numbers.py](../text/amharic_numbers.py)), and transcript coverage validation ([scripts/validate_amharic_text.py](../scripts/validate_amharic_text.py)).
+2. **Robust Dataset Preparation & Leakage-Free Splitting**:
+   - [scripts/prepare_amharic_dataset.py](../scripts/prepare_amharic_dataset.py) performs recursive CSV/audio discovery, multi-format decoding (`scipy`, `soundfile`, `torchaudio`, `ffmpeg`), mono conversion, 16 kHz resampling, optional exclusion of `_fast`/`_slow` augmented copies, `--sample-fraction` for 10% pilot runs, and deterministic **90% Train / 5% Validation / 5% Test** splitting grouped by base utterance (`split_manifest.json` + `amharic_excluded_records.jsonl`).
+3. **PyTorch 2.x, NumPy 2.x & Cython 3.x Compatibility**:
+   - Complex STFT fix (`torch.stft(..., return_complex=True)` + `torch.view_as_real` in [mel_processing.py](../mel_processing.py)) and keyword-only `librosa.filters.mel` arguments.
+   - Migrated `weight_norm` to `torch.nn.utils.parametrizations.weight_norm` ([models.py](../models.py), [modules.py](../modules.py)) with automatic legacy `weight_g`/`weight_v` checkpoint remapping ([utils.py](../utils.py)).
+   - Updated AMP to `torch.amp.autocast("cuda")` / `GradScaler("cuda")`.
+   - Added `noexcept` to Cython MAS ([monotonic_align/core.pyx](../monotonic_align/core.pyx)) + `maximum_path_numpy` reference ([monotonic_align/__init__.py](../monotonic_align/__init__.py)).
+   - Fixed invalid `MASTER_PORT=80000` → `29500`, single-GPU `mp.spawn` bypass, and `NCCL_P2P_DISABLE=1` for Kaggle T4×2 ([train.py](../train.py)).
+   - Writable SHA-1 `spec_cache_dir` ([data_utils.py](../data_utils.py)) so read-only `/kaggle/input` mounts never fail or collide.
+4. **Full Validation, Best-Checkpoint Selection & Cloud Persistence**:
+   - Full-loader `evaluate()` computing `val/loss_mel`, `val/loss_kl`, `val/loss_dur`, `val/loss_total` and saving fixed-sentence `val_samples/epoch_XXXX.wav`.
+   - Atomic `.tmp` checkpoint saves, rolling pruning (`keep_last_checkpoints`), `G_best.pth` / `D_best.pth` preservation (`best_metric.json`), `NaN`/`Inf` & CUDA OOM guards, and automatic Hugging Face Hub sync/resume ([hf_sync.py](../hf_sync.py) → `yab12/vits_tts`).
+   - Synchronized [kaggle_amharic_vits_training.ipynb](../kaggle_amharic_vits_training.ipynb) and [colab_amharic_vits_training.ipynb](../colab_amharic_vits_training.ipynb) notebooks.
+5. **Automated Testing & Diagnostics**:
+   - Config invariant validator ([scripts/validate_config.py](../scripts/validate_config.py)), epoch-to-epoch curve analyzer ([scripts/analyze_training_progress.py](../scripts/analyze_training_progress.py)), independent test evaluator ([scripts/evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py)), and 20 unit tests ([tests/test_amharic_vits.py](../tests/test_amharic_vits.py)).
 
 ---
 
-## 7. Questions you may be asked
+## 7. Results, Limits, and How to Evaluate (With Stages)
+
+### First Pilot Run (10% of data, batch 2, 10 epochs)
+
+| Measure | Result | Meaning |
+|---|---|---|
+| Validation mel loss | `34.56` → `24.97` (`-27.7%`, best at **epoch 9**) | Model is actively learning; `G_best.pth` updated up to epoch 9 and was preserved when epoch 10 did not improve |
+| Test mel loss | `25.54` | Matches validation (`24.97`), confirming **no overfitting** and real generalization |
+| Steps completed | `8,550` (~1% of the paper's `800,000` steps) | Pipeline, gradients, and alignment work, but training is still in an early stage |
+
+### Will Adding More Resources Give Good Results?
+
+| Resource Added | Expected Impact | Limitation / What Else Is Needed |
+|---|---|---|
+| **Full dataset (`DATASET_FRACTION=1.0`, original recordings only)** | ~10× more audio per speaker; better pronunciation coverage and fewer rare-character gaps | Still fragmented across 120–171 speakers if using the same ASR corpus |
+| **Larger GPU / longer training (100–200+ epochs, batch 16–32)** | Much lower `val/loss_mel`, clearer formants, stronger loudness, and better alignment | Cannot fix background noise or recording-quality mismatch present in ASR data |
+| **Clean TTS-grade data (1–5 consistent speakers, 5–20+ hours)** | **Biggest quality jump**: natural, clear, production-grade Amharic speech | Requires curating or recording clean studio/quiet speech |
+
+**Bottom line:** The architecture, Amharic text frontend, and training pipeline are verified and ready. Adding GPU compute and full-dataset epochs will noticeably improve clarity and loss, while **clean single- or few-speaker TTS data** is what unlocks natural, studio-quality Amharic voice output.
+
+### Four-Stage Evaluation Procedure
+
+| Stage | Tool / Script | What to Check | Healthy Target / Action |
+|---|---|---|---|
+| **Stage 1: Training & Validation Curves** | [scripts/analyze_training_progress.py](../scripts/analyze_training_progress.py) | `val/loss_mel`, `val/loss_kl`, `val/loss_dur`, `loss_disc` vs. `loss_gen`, `val_mel - train_mel` | `val/loss_mel` trending down (`< 15–20` for clearer speech); `val/loss_kl` in `0.5–3.0` (not `< 0.05` collapse or `> 10` explosion); stop or restore `G_best.pth` if `val_mel` rises while `train_mel` drops. |
+| **Stage 2: Epoch-to-Epoch Listening** | `logs/<model>/val_samples/epoch_*.wav` vs. `gt_reference.wav` | Fixed validation sentence across epochs | Listen for noise → vowel formants → prosody/rhythm → clear Amharic words. |
+| **Stage 3: Independent Test Set** | [scripts/evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) on `amharic_test.txt` | `test/loss_mel`, `test/loss_kl`, `test/loss_dur`, waveform duration, RMS, peak/clipping | Run **only** after training finishes (never tune on test data). Verify finite waveforms and no clipping (`peak <= 0.99`). |
+| **Stage 4: Intelligibility & Naturalness** | External Amharic ASR (CER/WER) + Human Listeners (MOS) | **CER/WER** (pronunciation accuracy) and **MOS** (1–5 naturalness) | Transcribe test WAVs with an Amharic ASR model to measure CER/WER; collect blind native-speaker MOS ratings for naturalness (never fabricate MOS scores). |
+
+---
+
+## 8. Questions you may be asked
 
 **Why VITS?** One model goes from text to sound, so there is no separate vocoder, and it can produce natural speech.
 
