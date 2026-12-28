@@ -418,6 +418,13 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   )
 
   total_csv_rows = len(rows)
+  if args.exclude_augmented:
+    rows = [
+        r for r in rows
+        if not _AUG_SUFFIX_RE.search(Path((r.get(audio_col) or "").strip()).stem)
+    ]
+    logger.info("Removed %d _fast/_slow copies (%d rows left)", total_csv_rows - len(rows), len(rows))
+
   if args.sample_fraction < 1.0:
     if not (0.0 < args.sample_fraction <= 1.0):
       raise ValueError(f"--sample-fraction must be in (0.0, 1.0], got {args.sample_fraction}")
@@ -772,6 +779,11 @@ def parse_args() -> argparse.Namespace:
       help="Always copy/export all WAVs to --output-audio-dir",
   )
   parser.add_argument("--overwrite-audio", action="store_true")
+  parser.add_argument(
+      "--exclude-augmented",
+      action="store_true",
+      help="Skip the _fast/_slow speed copies and use only the original recordings",
+  )
   return parser.parse_args()
 
 

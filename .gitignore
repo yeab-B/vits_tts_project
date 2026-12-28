@@ -24,3 +24,6 @@ filelists/split_manifest.json
 filelists/amharic_preprocessing_report.json
 filelists/amharic_excluded_records.jsonl
 filelists/speaker_map.json
+
+# private note, not for GitHub
+MENTOR_NOTE.md
