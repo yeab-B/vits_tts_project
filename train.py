@@ -31,7 +31,9 @@ from models import MultiPeriodDiscriminator, SynthesizerTrn
 from text.symbols import symbols
 
 
-torch.backends.cudnn.benchmark = True
+# cuDNN caused "CUDA illegal memory access" in the generator backward pass
+# on Kaggle (Tesla T4, torch 2.11.0+cu130), so it is turned off.
+torch.backends.cudnn.enabled = False
 global_step = 0
 
 
