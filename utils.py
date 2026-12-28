@@ -236,17 +236,6 @@ def get_hparams(init=True):
   return hparams
 
 
-def get_hparams_from_dir(model_dir):
-  config_save_path = os.path.join(model_dir, "config.json")
-  with open(config_save_path, "r") as f:
-    data = f.read()
-  config = json.loads(data)
-
-  hparams =HParams(**config)
-  hparams.model_dir = model_dir
-  return hparams
-
-
 def get_hparams_from_file(config_path):
   with open(config_path, "r") as f:
     data = f.read()

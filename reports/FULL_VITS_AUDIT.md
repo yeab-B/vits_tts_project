@@ -2,6 +2,8 @@
 
 Audited: commit `c79145b`, 28 December 2026. No project code was changed during the audit.
 
+> **Note:** this report describes commit `c79145b`. Several issues (H2, H3, H5, M10) were fixed later, and legacy files listed below were removed in a cleanup, so line numbers and the file inventory are out of date.
+
 ## Update after the audit: Kaggle training completed
 
 Your private Hugging Face repository `yab12/vits_tts_small` was inspected after the audit was written. This replaces the statements below that no GPU epoch or real upload was confirmed.

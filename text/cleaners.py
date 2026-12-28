@@ -9,55 +9,8 @@ from text.amharic_numbers import expand_amharic
 _whitespace_re = re.compile(r"\s+")
 _invisible_re = re.compile(r"[\ufeff\u200b\u200c\u200d]")
 
-_abbreviations = [
-    (re.compile(r"\b%s\." % x[0], re.IGNORECASE), x[1])
-    for x in [
-        ("mrs", "misess"),
-        ("mr", "mister"),
-        ("dr", "doctor"),
-        ("st", "saint"),
-        ("co", "company"),
-        ("jr", "junior"),
-        ("maj", "major"),
-        ("gen", "general"),
-        ("drs", "doctors"),
-        ("rev", "reverend"),
-        ("lt", "lieutenant"),
-        ("hon", "honorable"),
-        ("sgt", "sergeant"),
-        ("capt", "captain"),
-        ("esq", "esquire"),
-        ("ltd", "limited"),
-        ("col", "colonel"),
-        ("ft", "fort"),
-    ]
-]
-
-
-def expand_abbreviations(text: str) -> str:
-  for regex, replacement in _abbreviations:
-    text = re.sub(regex, replacement, text)
-  return text
-
-
-def lowercase(text: str) -> str:
-  return text.lower()
-
-
 def collapse_whitespace(text: str) -> str:
   return re.sub(_whitespace_re, " ", text).strip()
-
-
-def convert_to_ascii(text: str) -> str:
-  from unidecode import unidecode
-  return unidecode(text)
-
-
-def basic_cleaners(text: str) -> str:
-  """Basic pipeline that lowercases and collapses whitespace without transliteration."""
-  text = lowercase(text)
-  text = collapse_whitespace(text)
-  return text
 
 
 def amharic_cleaners(text: str) -> str:
@@ -77,40 +30,3 @@ def amharic_cleaners(text: str) -> str:
   text = "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in text)
   text = collapse_whitespace(text)
   return text
-
-
-def transliteration_cleaners(text: str) -> str:
-  """Pipeline for non-English text that transliterates to ASCII."""
-  text = convert_to_ascii(text)
-  text = lowercase(text)
-  text = collapse_whitespace(text)
-  return text
-
-
-def english_cleaners(text: str) -> str:
-  """Pipeline for English text, including abbreviation expansion."""
-  from phonemizer import phonemize
-  text = convert_to_ascii(text)
-  text = lowercase(text)
-  text = expand_abbreviations(text)
-  phonemes = phonemize(text, language="en-us", backend="espeak", strip=True)
-  phonemes = collapse_whitespace(phonemes)
-  return phonemes
-
-
-def english_cleaners2(text: str) -> str:
-  """Pipeline for English text, including abbreviation expansion + punctuation + stress."""
-  from phonemizer import phonemize
-  text = convert_to_ascii(text)
-  text = lowercase(text)
-  text = expand_abbreviations(text)
-  phonemes = phonemize(
-      text,
-      language="en-us",
-      backend="espeak",
-      strip=True,
-      preserve_punctuation=True,
-      with_stress=True,
-  )
-  phonemes = collapse_whitespace(phonemes)
-  return phonemes
