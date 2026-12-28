@@ -243,6 +243,20 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertTrue(torch.all(path.sum(dim=2) == 1))
 
 
+class TestInferenceInput(unittest.TestCase):
+  @unittest.skipUnless(HAS_LIBROSA, "librosa not installed")
+  def test_synthesize_rejects_empty_text_and_bad_speaker(self):
+    from infer_amharic import synthesize_text
+    hps = utils.get_hparams_from_file(str(PROJECT_ROOT / "configs" / "amharic_base.json"))
+    device = torch.device("cpu")
+    for text in ("", "   "):
+      with self.assertRaisesRegex(ValueError, "empty"):
+        synthesize_text(None, hps, text, device)
+    for speaker in (-1, hps.data.n_speakers):
+      with self.assertRaisesRegex(ValueError, "Speaker must be between"):
+        synthesize_text(None, hps, "ሰላም", device, speaker_id=speaker)
+
+
 class TestAudioAndLoaders(unittest.TestCase):
   def test_load_wav_to_torch_mono_and_stereo(self):
     with tempfile.TemporaryDirectory() as tmp:

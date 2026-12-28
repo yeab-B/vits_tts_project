@@ -65,8 +65,12 @@ def synthesize_text(
     length_scale: float = 1.0,
 ) -> np.ndarray:
   """Synthesize a single Amharic sentence into a float32 waveform."""
-  stn_tst = prepare_text_tensor(text, hps)
+  if not text_to_sequence(text, hps.data.text_cleaners):
+    raise ValueError("Text is empty; type an Amharic sentence.")
   n_speakers = int(getattr(hps.data, "n_speakers", 0))
+  if n_speakers > 1 and not 0 <= speaker_id < n_speakers:
+    raise ValueError(f"Speaker must be between 0 and {n_speakers - 1}, got {speaker_id}.")
+  stn_tst = prepare_text_tensor(text, hps)
   with torch.no_grad():
     x_tst = stn_tst.to(device).unsqueeze(0)
     x_tst_lengths = torch.LongTensor([stn_tst.size(0)]).to(device)
