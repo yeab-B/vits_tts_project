@@ -96,6 +96,16 @@ def save_wav(audio: np.ndarray, sampling_rate: int, out_path: Path) -> None:
   wavfile.write(str(out_path), sampling_rate, pcm16)
 
 
+def file_next_to_checkpoint(checkpoint_path: str, name: str, option: str) -> str:
+  """Return the file saved beside the checkpoint; never guess a different model's file."""
+  path = Path(checkpoint_path).parent / name
+  if not path.is_file():
+    raise FileNotFoundError(
+        f"{name} not found next to the checkpoint ({path}); pass it with {option}."
+    )
+  return str(path)
+
+
 def resolve_speaker_id(speaker_arg: str, speaker_map_path: Optional[str]) -> int:
   if speaker_arg.isdigit():
     return int(speaker_arg)
@@ -110,11 +120,11 @@ def resolve_speaker_id(speaker_arg: str, speaker_map_path: Optional[str]) -> int
 
 def main() -> None:
   parser = argparse.ArgumentParser(description="Synthesize Amharic speech with VITS.")
-  parser.add_argument("-c", "--config", default="configs/amharic_base.json")
+  parser.add_argument("-c", "--config", default=None, help="Default: config.json next to the checkpoint")
   parser.add_argument("-m", "--checkpoint", required=True, help="Path to G_*.pth")
   parser.add_argument("-o", "--output-dir", default="outputs_amharic")
   parser.add_argument("-s", "--speaker", default="0", help="Speaker ID or speaker name")
-  parser.add_argument("--speaker-map", default="filelists/speaker_map.json")
+  parser.add_argument("--speaker-map", default=None, help="Default: speaker_map.json next to the checkpoint")
   parser.add_argument("--text", nargs="*", default=None, help="Sentences to synthesize")
   parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
   parser.add_argument("--noise-scale", type=float, default=0.667)
@@ -123,8 +133,14 @@ def main() -> None:
   args = parser.parse_args()
 
   device = torch.device(args.device)
-  net_g, hps = load_generator(args.config, args.checkpoint, device)
-  sid = resolve_speaker_id(args.speaker, args.speaker_map) if int(getattr(hps.data, "n_speakers", 0)) > 1 else 0
+  config = args.config or file_next_to_checkpoint(args.checkpoint, "config.json", "--config")
+  net_g, hps = load_generator(config, args.checkpoint, device)
+  sid = 0
+  if int(getattr(hps.data, "n_speakers", 0)) > 1:
+    speaker_map = args.speaker_map
+    if not args.speaker.isdigit() and not speaker_map:  # A numeric ID needs no map.
+      speaker_map = file_next_to_checkpoint(args.checkpoint, "speaker_map.json", "--speaker-map")
+    sid = resolve_speaker_id(args.speaker, speaker_map)
   sentences: List[str] = args.text if args.text else DEFAULT_TEST_SENTENCES
 
   out_dir = Path(args.output_dir)
