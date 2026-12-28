@@ -18,7 +18,7 @@ _STATE_FILES = ("G_best.pth", "best_metric.json", "train_history.jsonl", "val_hi
 def _get_hf_api(token: Optional[str] = None):
   tok = token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_HUB_TOKEN")
   if not tok:
-    raise RuntimeError("HF_TOKEN is not set; add it to Kaggle Secrets (a token with write access).")
+    raise RuntimeError("No Hugging Face token; add the Kaggle secret vits_tts_small (a token with write access).")
   from huggingface_hub import HfApi
   return HfApi(token=tok), tok
 
