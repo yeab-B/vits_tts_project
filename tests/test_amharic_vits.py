@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from scipy.io import wavfile
@@ -20,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 import utils
 from scripts.analyze_training_progress import analyze_model_dir
 from scripts.prepare_amharic_dataset import (
+    decode_audio,
     detect_columns,
     discover_audio_dir,
     discover_csv_file,
@@ -38,6 +40,33 @@ HAS_LIBROSA = importlib.util.find_spec("librosa") is not None
 
 
 class TestDatasetDiscoveryAndAudio(unittest.TestCase):
+  def test_integer_wavs_are_scaled_to_unit_range(self):
+    cases = [
+        np.full((100, 2), 16384, dtype=np.int16),  # stereo 16-bit
+        np.full(100, 16384, dtype=np.int16),  # mono 16-bit
+        np.full(100, 192, dtype=np.uint8),  # 8-bit, centred at 128
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+      for i, data in enumerate(cases):
+        path = Path(tmp) / f"{i}.wav"
+        wavfile.write(str(path), 16000, data)
+        mono, _, channels, _ = decode_audio(path)
+        self.assertEqual(channels, data.ndim)
+        np.testing.assert_allclose(mono, 0.5)
+
+  def test_ffmpeg_fallback_resamples_to_requested_rate(self):
+    pcm = np.zeros(10, dtype=np.int16).tobytes()
+    with tempfile.TemporaryDirectory() as tmp:
+      path = Path(tmp) / "bad.wav"
+      path.write_bytes(b"not audio")
+      with mock.patch("shutil.which", return_value="ffmpeg"), mock.patch(
+          "subprocess.run", return_value=mock.Mock(stdout=pcm)
+      ) as run:
+        _, rate, _, backend = decode_audio(path, ffmpeg_sr=22050)
+    command = run.call_args[0][0]
+    self.assertEqual(command[command.index("-ar") + 1], "22050")
+    self.assertEqual((rate, backend), (22050, "ffmpeg"))
+
   def test_discover_csv_in_root_and_nested(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)

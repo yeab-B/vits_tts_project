@@ -6,7 +6,8 @@ Handles:
 - Multi-format audio decoding (PCM WAV via scipy, Ogg/FLAC/etc. via soundfile/torchaudio/ffmpeg).
 - Multi-channel to mono conversion, resampling to target_sr, and safe PCM16 export.
 - Amharic text cleaning, Unicode NFC normalization, and symbol-coverage validation.
-- Deterministic, leakage-free train/val splitting (grouping speed-augmented variants).
+- Deterministic train/val/test splitting that keeps speed-augmented copies together.
+- Optional removal of the _fast/_slow copies (--exclude-augmented).
 - Detailed preprocessing report and per-record exclusion log.
 """
 
@@ -16,7 +17,6 @@ import csv
 from fractions import Fraction
 import json
 import logging
-import os
 from pathlib import Path
 import random
 import re
@@ -196,28 +196,23 @@ def resolve_audio_path(
 
 def _to_float32_mono(data: np.ndarray) -> Tuple[np.ndarray, int]:
   """Convert numpy audio array to 1D float32 in [-1.0, 1.0] and return original channel count."""
+  # Scale integer PCM first: averaging channels turns it into floats.
+  if np.issubdtype(data.dtype, np.integer):
+    info = np.iinfo(data.dtype)
+    midpoint = (info.max + info.min + 1) / 2.0  # 0 for signed, 128 for 8-bit WAV
+    data = (data.astype(np.float32) - midpoint) / float(info.max - midpoint + 1)
+  else:
+    data = data.astype(np.float32)
+
   if data.ndim == 1:
-    channels = 1
-    mono = data
-  elif data.ndim == 2:
-    channels = data.shape[1] if data.shape[1] <= 8 else data.shape[0]
-    if data.shape[1] <= 8:
-      mono = data.astype(np.float32).mean(axis=1)
-    else:
-      mono = data.astype(np.float32).mean(axis=0)
-  else:
-    raise ValueError(f"Unsupported audio array shape: {data.shape}")
-
-  if np.issubdtype(mono.dtype, np.integer):
-    info = np.iinfo(mono.dtype)
-    scale = float(max(abs(info.min), info.max))
-    mono_f = mono.astype(np.float32) / scale
-  else:
-    mono_f = mono.astype(np.float32)
-  return mono_f, channels
+    return data, 1
+  if data.ndim == 2:
+    axis = 1 if data.shape[1] <= 8 else 0  # (samples, channels) or (channels, samples)
+    return data.mean(axis=axis), data.shape[axis]
+  raise ValueError(f"Unsupported audio array shape: {data.shape}")
 
 
-def decode_audio(path: Path) -> Tuple[np.ndarray, int, int, str]:
+def decode_audio(path: Path, ffmpeg_sr: int = 16000) -> Tuple[np.ndarray, int, int, str]:
   """Decode audio file to (mono_float32, sample_rate, orig_channels, backend)."""
   # 1. Fast path: scipy for standard RIFF WAV
   try:
@@ -265,13 +260,15 @@ def decode_audio(path: Path) -> Tuple[np.ndarray, int, int, str]:
               "pcm_s16le",
               "-ac",
               "1",
+              "-ar",
+              str(ffmpeg_sr),
               "-",
           ],
           capture_output=True,
           check=True,
       )
       pcm = np.frombuffer(proc.stdout, dtype=np.int16)
-      return pcm.astype(np.float32) / 32768.0, 16000, 1, "ffmpeg"
+      return pcm.astype(np.float32) / 32768.0, ffmpeg_sr, 1, "ffmpeg"
     except Exception as ff_err:
       last_err = ff_err
 
@@ -371,6 +368,17 @@ def select_group_subset(
   return kept
 
 
+def row_speaker_and_ref(row: Dict[str, str], speaker_col: Optional[str], audio_col: str) -> Tuple[str, str]:
+  """Return (speaker, audio reference) for one CSV row."""
+  speaker = (row.get(speaker_col) or "spk0").strip() if speaker_col else "spk0"
+  return speaker, (row.get(audio_col) or "").strip()
+
+
+def write_json(path: Path, data: Dict[str, Any]) -> None:
+  with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+
+
 def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   dataset_dir = Path(args.dataset_dir).resolve()
   if not dataset_dir.is_dir():
@@ -426,26 +434,13 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     logger.info("Removed %d _fast/_slow copies (%d rows left)", total_csv_rows - len(rows), len(rows))
 
   if args.sample_fraction < 1.0:
-    if not (0.0 < args.sample_fraction <= 1.0):
-      raise ValueError(f"--sample-fraction must be in (0.0, 1.0], got {args.sample_fraction}")
-    row_groups: Dict[str, List[Dict[str, Any]]] = {}
-    for row in rows:
-      spk = (row.get(speaker_col) or "spk0").strip() if speaker_col else "spk0"
-      ref = (row.get(audio_col) or "").strip()
-      gk = utterance_group_key(ref, spk)
-      row_groups.setdefault(gk, []).append(row)
-    all_gks = sorted(row_groups.keys())
-    rng = random.Random(args.seed)
-    rng.shuffle(all_gks)
-    keep_gks = all_gks[: max(1, int(round(len(all_gks) * args.sample_fraction)))]
-    rows = [r for gk in keep_gks for r in row_groups[gk]]
-    logger.info(
-        "Sampled %.1f%% of utterance groups (%d/%d groups -> %d CSV rows)",
-        args.sample_fraction * 100.0,
-        len(keep_gks),
-        len(all_gks),
-        len(rows),
-    )
+    keyed = [
+        {"group_key": utterance_group_key(ref, spk), "row": row}
+        for row in rows
+        for spk, ref in [row_speaker_and_ref(row, speaker_col, audio_col)]
+    ]
+    rows = [k["row"] for k in select_group_subset(keyed, args.sample_fraction, args.seed)]
+    logger.info("Sampled %.1f%% of utterance groups (%d CSV rows)", args.sample_fraction * 100.0, len(rows))
 
   seen_audio_refs = set()
   seen_paths = set()
@@ -471,8 +466,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     )
 
   for idx, row in enumerate(rows):
-    speaker = (row.get(speaker_col) or "spk0").strip() if speaker_col else "spk0"
-    wav_ref = (row.get(audio_col) or "").strip()
+    speaker, wav_ref = row_speaker_and_ref(row, speaker_col, audio_col)
     raw_text = row.get(text_col) or ""
 
     if not wav_ref:
@@ -518,7 +512,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
     seen_paths.add(src_resolved)
 
     try:
-      audio, orig_sr, orig_ch, backend = decode_audio(src_path)
+      audio, orig_sr, orig_ch, backend = decode_audio(src_path, ffmpeg_sr=args.target_sr)
     except Exception as exc:
       exclude(idx, wav_ref, speaker, "invalid_or_unreadable_audio", str(exc))
       continue
@@ -542,7 +536,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       exclude(idx, wav_ref, speaker, "too_long_audio", f"{dur_sec:.3f}s")
       continue
 
-    # Reuse original file if it is already 16kHz mono RIFF WAV and --reuse-valid-wavs is set
+    # Reuse original file if it is already target-rate mono RIFF WAV and --reuse-valid-wavs is set
     already_target_pcm = (
         backend == "scipy" and orig_sr == args.target_sr and orig_ch == 1
     )
@@ -576,17 +570,14 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
   speaker_map = {spk: i for i, spk in enumerate(unique_speakers)}
   use_multi_speaker = (not args.single_speaker) and (len(unique_speakers) > 1)
 
-  with open(speaker_map_path, "w", encoding="utf-8") as f:
-    json.dump(
-        {
-            "n_speakers": len(unique_speakers) if use_multi_speaker else 0,
-            "unique_speaker_count": len(unique_speakers),
-            "speaker_to_id": speaker_map,
-        },
-        f,
-        ensure_ascii=False,
-        indent=2,
-    )
+  write_json(
+      speaker_map_path,
+      {
+          "n_speakers": len(unique_speakers) if use_multi_speaker else 0,
+          "unique_speaker_count": len(unique_speakers),
+          "speaker_to_id": speaker_map,
+      },
+  )
 
   # Deterministic group-based train/val/test split (prevents augmented utterance leakage)
   train_records, val_records, test_records = split_records_by_group(
@@ -626,8 +617,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       },
       "leakage_verified": True,
   }
-  with open(split_manifest_path, "w", encoding="utf-8") as f:
-    json.dump(split_manifest, f, ensure_ascii=False, indent=2)
+  write_json(split_manifest_path, split_manifest)
 
   def format_line(rec: Dict[str, Any]) -> str:
     if use_multi_speaker:
@@ -635,12 +625,13 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       return f"{rec['audio_path']}|{sid}|{rec['text']}\n"
     return f"{rec['audio_path']}|{rec['text']}\n"
 
-  with open(train_filelist, "w", encoding="utf-8") as f:
-    f.writelines(format_line(r) for r in train_records)
-  with open(val_filelist, "w", encoding="utf-8") as f:
-    f.writelines(format_line(r) for r in val_records)
-  with open(test_filelist, "w", encoding="utf-8") as f:
-    f.writelines(format_line(r) for r in test_records)
+  for path, records in (
+      (train_filelist, train_records),
+      (val_filelist, val_records),
+      (test_filelist, test_records),
+  ):
+    with open(path, "w", encoding="utf-8") as f:
+      f.writelines(format_line(r) for r in records)
 
   with open(excluded_path, "w", encoding="utf-8") as f:
     for item in excluded_records:
@@ -692,8 +683,7 @@ def prepare_dataset(args: argparse.Namespace) -> Dict[str, Any]:
       },
   }
 
-  with open(report_path, "w", encoding="utf-8") as f:
-    json.dump(report, f, ensure_ascii=False, indent=2)
+  write_json(report_path, report)
 
   logger.info("Preprocessing complete!")
   logger.info("  Total CSV records : %d", report["total_metadata_records"])
