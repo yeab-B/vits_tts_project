@@ -146,7 +146,10 @@ def run(rank, n_gpus, hps):
         d_checkpoints = glob.glob(os.path.join(hps.model_dir, "D_*.pth"))
         hf_repo_id = getattr(hps.train, "hf_repo_id", None)
         if rank == 0 and hf_repo_id and not (g_checkpoints and d_checkpoints):
-            hf_sync.download_latest_from_hf(hf_repo_id, hps.model_dir)
+            if hf_sync.download_latest_from_hf(hf_repo_id, hps.model_dir):
+                logger.info("Restored the last saved epoch from %s", hf_repo_id)
+            else:
+                logger.info("No saved checkpoint in %s; starting at epoch 1", hf_repo_id)
         if n_gpus > 1:
             dist.barrier()
         g_checkpoints = glob.glob(os.path.join(hps.model_dir, "G_*.pth"))
@@ -180,6 +183,12 @@ def run(rank, n_gpus, hps):
                     best_val_mel = float(json.load(f).get("best_val_mel", float("inf")))
             except Exception:
                 pass
+
+        if rank == 0:
+            if epoch_start > hps.train.epochs:
+                logger.info("All %d epochs are already trained.", hps.train.epochs)
+            else:
+                logger.info("Training epochs %d to %d", epoch_start, hps.train.epochs)
 
         for epoch in range(epoch_start, hps.train.epochs + 1):
             try:
@@ -232,13 +241,18 @@ def run(rank, n_gpus, hps):
                     utils.prune_checkpoints(hps.model_dir, "G_*.pth", keep_last=keep_last)
                     utils.prune_checkpoints(hps.model_dir, "D_*.pth", keep_last=keep_last)
                     if hf_repo_id:
-                        hf_sync.sync_checkpoint_to_hf(
-                            hf_repo_id,
-                            g_ckpt_path,
-                            d_ckpt_path,
-                            config_path=os.path.join(hps.model_dir, "config.json"),
-                            keep_last=keep_last,
-                        )
+                        try:
+                            hf_sync.sync_checkpoint_to_hf(
+                                hf_repo_id,
+                                hps.model_dir,
+                                g_ckpt_path,
+                                d_ckpt_path,
+                                extra_files=getattr(hps.train, "hf_extra_files", []),
+                            )
+                        except Exception as exc:
+                            logger.error("\u274c Epoch %d NOT saved to Hugging Face: %s", epoch, exc)
+                            raise
+                        logger.info("\u2705 Epoch %d saved to Hugging Face (%s)", epoch, hf_repo_id)
     finally:
         if writer is not None:
             writer.close()
@@ -293,7 +307,7 @@ def train_and_evaluate(
                 mel, ids_slice, hps.train.segment_size // hps.data.hop_length
             )
             y_hat_mel = mel_spectrogram_torch(
-                y_hat.squeeze(1), hps.data.filter_length, hps.data.n_mel_channels,
+                y_hat.squeeze(1).float(), hps.data.filter_length, hps.data.n_mel_channels,
                 hps.data.sampling_rate, hps.data.hop_length, hps.data.win_length,
                 hps.data.mel_fmin, hps.data.mel_fmax,
             )

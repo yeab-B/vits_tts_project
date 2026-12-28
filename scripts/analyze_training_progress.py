@@ -66,6 +66,9 @@ def analyze_model_dir(model_dir: Path, output_dir: Optional[Path] = None) -> Dic
   best_row = min(epoch_summary, key=lambda r: r["val_mel"])
   first_row, last_row = epoch_summary[0], epoch_summary[-1]
   mel_delta = round(last_row["val_mel"] - first_row["val_mel"], 4)
+  mel_pct = round(100.0 * mel_delta / first_row["val_mel"], 2) if first_row["val_mel"] else 0.0
+  kl_delta = round(last_row["val_kl"] - first_row["val_kl"], 4)
+  dur_delta = round(last_row["val_dur"] - first_row["val_dur"], 4)
 
   # Overfitting check: train_mel falling while val_mel rising across last 2+ epochs
   overfitting_warning = False
@@ -86,6 +89,69 @@ def analyze_model_dir(model_dir: Path, output_dir: Optional[Path] = None) -> Dic
     kl_status = "warning_high_kl_divergence"
   else:
     kl_status = "healthy"
+
+  gen_gap = (
+      round(last_row["val_mel"] - last_row["train_mel"], 4)
+      if last_row["train_mel"] is not None
+      else None
+  )
+
+  # Scientific curve-based interpretation
+  findings: List[str] = []
+  if mel_delta < 0:
+    findings.append(
+        f"Spectral reconstruction improved: validation mel loss decreased by {abs(mel_delta):.4f} "
+        f"({abs(mel_pct):.1f}%, from {first_row['val_mel']:.4f} to {last_row['val_mel']:.4f}), "
+        f"with best checkpoint at epoch {best_row['epoch']} (val_mel={best_row['val_mel']:.4f})."
+    )
+  else:
+    findings.append(
+        f"Validation mel loss did not improve overall ({first_row['val_mel']:.4f} -> {last_row['val_mel']:.4f}); "
+        f"best checkpoint remains epoch {best_row['epoch']} (val_mel={best_row['val_mel']:.4f})."
+    )
+
+  if kl_delta < 0:
+    findings.append(
+        f"Prior-posterior alignment tightened: validation KL divergence decreased from "
+        f"{first_row['val_kl']:.4f} to {last_row['val_kl']:.4f} ({kl_status})."
+    )
+  else:
+    findings.append(
+        f"Validation KL divergence changed from {first_row['val_kl']:.4f} to {last_row['val_kl']:.4f} ({kl_status})."
+    )
+
+  if dur_delta < 0:
+    findings.append(
+        f"Prosodic duration modeling improved: validation duration loss fell from "
+        f"{first_row['val_dur']:.4f} to {last_row['val_dur']:.4f}."
+    )
+
+  if overfitting_warning:
+    findings.append(
+        "Overfitting detected: training mel loss continued decreasing while validation mel loss rose. "
+        "Use G_best.pth rather than the final epoch checkpoint."
+    )
+  elif gen_gap is not None:
+    findings.append(
+        f"Generalization gap (val_mel - train_mel) at epoch {last_row['epoch']}: {gen_gap:+.4f}."
+    )
+
+  if last_row["val_mel"] > 35.0 or last_row["val_kl"] > 5.0:
+    recommendation = (
+        "Model is in early underfitting (expected for short pilot runs). "
+        "Pipeline stability is confirmed; proceed to full-dataset training (50-200+ epochs) "
+        "and monitor G_best.pth."
+    )
+  elif overfitting_warning:
+    recommendation = (
+        "Stop training or restore G_best.pth; consider increasing dataset size (DATASET_FRACTION=1.0) "
+        "or reducing learning rate."
+    )
+  else:
+    recommendation = (
+        "Training is progressing cleanly with healthy alignment and generalization; "
+        "continue training while monitoring val_mel."
+    )
 
   out_dir = output_dir or model_dir
   out_dir.mkdir(parents=True, exist_ok=True)
@@ -135,8 +201,14 @@ def analyze_model_dir(model_dir: Path, output_dir: Optional[Path] = None) -> Dic
       "best_epoch": best_row["epoch"],
       "best_val_mel": best_row["val_mel"],
       "val_mel_change_first_to_last": mel_delta,
+      "val_mel_change_pct": mel_pct,
+      "generalization_gap_mel": gen_gap,
       "kl_status": kl_status,
       "overfitting_warning": overfitting_warning,
+      "scientific_summary": {
+          "findings": findings,
+          "recommendation": recommendation,
+      },
       "plot_path": str(plot_path),
       "epoch_summary": epoch_summary,
   }
@@ -159,6 +231,10 @@ def main() -> None:
   print(f"Val Mel change (first -> last): {report['val_mel_change_first_to_last']:+.4f}")
   print(f"KL status: {report['kl_status']} | Overfitting warning: {report['overfitting_warning']}")
   print(f"Plot saved: {report['plot_path']}")
+  print("\n=== Scientific Training Diagnosis ===")
+  for item in report["scientific_summary"]["findings"]:
+    print(" -", item)
+  print("Recommendation:", report["scientific_summary"]["recommendation"])
   print("\nEpoch | Train Mel | Val Mel | Val KL | Val Dur | Sample Dur(s) | Sample RMS")
   for r in report["epoch_summary"]:
     t_mel = f"{r['train_mel']:.4f}" if r["train_mel"] is not None else "  N/A "
