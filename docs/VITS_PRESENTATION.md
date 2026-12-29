@@ -117,15 +117,15 @@ The picture starts with text and a spectrogram. These steps create them.
 
 | Step | What happens | Where |
 |---|---|---|
-| 1 | Read the CSV file: speaker, audio name, text | [prepare_amharic_dataset.py:382](../scripts/prepare_amharic_dataset.py#L382) |
-| 2 | Clean the text and write numbers as words (`250` becomes `ሁለት መቶ ሃምሳ`) | [text/cleaners.py:16](../text/cleaners.py#L16) |
-| 3 | Change audio to one channel, 16,000 Hz; skip bad clips | [prepare_amharic_dataset.py:215](../scripts/prepare_amharic_dataset.py#L215) |
-| 4 | Split: 90% train, 5% validation, 5% test | [prepare_amharic_dataset.py:303](../scripts/prepare_amharic_dataset.py#L303) |
-| 5 | Turn each character into a number | [text/__init__.py:19](../text/__init__.py#L19) |
-| 6 | Turn audio into a spectrogram | [data_utils.py:231](../data_utils.py#L231) |
-| 7 | Group clips of similar length into batches | [data_utils.py:319](../data_utils.py#L319) |
+| 1 | Read the CSV file: speaker, audio name, text | [prepare_amharic_dataset.py:610](../scripts/prepare_amharic_dataset.py#L610) |
+| 2 | Clean the text and write numbers as words (`250` becomes `ሁለት መቶ ሃምሳ`) | [text/cleaners.py:24](../text/cleaners.py#L24) |
+| 3 | Change audio to one channel, 16,000 Hz; skip bad clips | [prepare_amharic_dataset.py:336](../scripts/prepare_amharic_dataset.py#L336) |
+| 4 | Split: 90% train, 5% validation, 5% test | [prepare_amharic_dataset.py:485](../scripts/prepare_amharic_dataset.py#L485) |
+| 5 | Turn each character into a number | [text/__init__.py:28](../text/__init__.py#L28) |
+| 6 | Turn audio into a spectrogram | [data_utils.py:386](../data_utils.py#L386) |
+| 7 | Group clips of similar length into batches | [data_utils.py:535](../data_utils.py#L535) |
 
-Training starts at [train.py:40](../train.py#L40). The model itself is in [models.py](../models.py).
+Training starts at [train.py:69](../train.py#L69). The model itself is in [models.py](../models.py).
 
 ---
 
@@ -141,7 +141,7 @@ Training has **two roads that must meet**:
 
 **Important:** during training the decoder gets its notes from the **recording**, not from the text. The text road learns by being **compared** with the sound road.
 
-The numbers in the examples are made up, to make them easy. The main function is `SynthesizerTrn.forward`, [models.py:465](../models.py#L465).
+The numbers in the examples are made up, to make them easy. The main function is `SynthesizerTrn.forward`, [models.py:702](../models.py#L702).
 
 ---
 
@@ -171,7 +171,7 @@ The numbers in the examples are made up, to make them easy. The main function is
 
 **Why we need it:** A neural network can only calculate with numbers.
 
-**In the code** ([data_utils.py:244-252](../data_utils.py#L244-L252)):
+**In the code** ([data_utils.py:409-425](../data_utils.py#L409-L425)):
 
 ```python
 text_norm = text_to_sequence(text, self.text_cleaners)
@@ -210,7 +210,7 @@ text_norm = commons.intersperse(text_norm, 0)
 
 **Why we need it:** The same letter can sound different in different places.
 
-**In the code** ([models.py:173-178](../models.py#L173-L178), Transformer in [attentions.py:13](../attentions.py#L13)):
+**In the code** ([models.py:267-276](../models.py#L267-L276), Transformer in [attentions.py:23](../attentions.py#L23)):
 
 ```python
 x = self.emb(x) * math.sqrt(self.hidden_channels)
@@ -251,7 +251,7 @@ for ላ:  μ = 5,  σ = 1   ->  'the note is probably near 5, maybe 4 to 6'
 
 **Why we need it:** People say the same letter in slightly different ways, so the guess is a range, not one exact value.
 
-**In the code** ([models.py:179-181](../models.py#L179-L181)):
+**In the code** ([models.py:278-281](../models.py#L278-L281)):
 
 ```python
 stats = self.proj(x) * x_mask
@@ -294,7 +294,7 @@ z     [...] [...] [...] [...] [...]
 
 **Why we need it:** The text road needs something correct to aim for.
 
-**In the code** ([models.py:218-247](../models.py#L218-L247), called at [models.py:473](../models.py#L473)):
+**In the code** ([models.py:334-375](../models.py#L334-L375), called at [models.py:716](../models.py#L716)):
 
 ```python
 x = self.enc(x, x_mask, g=g)
@@ -333,7 +333,7 @@ A whole sentence would need too much GPU memory. After many steps, all parts get
 
 **Why we need it:** It teaches the listener to write useful notes, and the speaker to read them.
 
-**In the code** ([models.py:501-502](../models.py#L501-L502), decoder at [models.py:250](../models.py#L250)):
+**In the code** ([models.py:765-767](../models.py#L765-L767), decoder at [models.py:379](../models.py#L379)):
 
 ```python
 z_slice, ids_slice = commons.rand_slice_segments(z, y_lengths, self.segment_size)
@@ -362,8 +362,8 @@ text/notes ──> VITS ──> new sound ┘
 
 | GAN part | In VITS | In the code |
 |---|---|---|
-| **Generator** (the singer) | The VITS model; the decoder makes the sound | `net_g`, [train.py:127](../train.py#L127) |
-| **Discriminator** (the judge) | 6 small judges | `net_d`, [models.py:370](../models.py#L370) |
+| **Generator** (the singer) | The VITS model; the decoder makes the sound | `net_g`, [train.py:225](../train.py#L225) |
+| **Discriminator** (the judge) | 6 small judges | `net_d`, [models.py:576](../models.py#L576) |
 
 **Where it happens:** only in **training**, after the decoder makes sound (step T5).
 
@@ -373,8 +373,8 @@ Decoder (T5) --> new sound --> JUDGE <-- real sound
                            "real or fake?"
 ```
 
-1. **The judge learns** to tell real from fake: [train.py:319-331](../train.py#L319-L331), [losses.py:18](../losses.py#L18)
-2. **The singer learns** to fool the judge: [train.py:334-341](../train.py#L334-L341), [losses.py:34](../losses.py#L34) and [losses.py:7](../losses.py#L7)
+1. **The judge learns** to tell real from fake: [train.py:574-596](../train.py#L574-L596), [losses.py:30](../losses.py#L30)
+2. **The singer learns** to fool the judge: [train.py:601-615](../train.py#L601-L615), [losses.py:59](../losses.py#L59) and [losses.py:11](../losses.py#L11)
 
 **In the picture:** the GAN is **not drawn** in Figure 1. **In speaking:** the judge is **not used**.
 
@@ -443,7 +443,7 @@ The shift is **not one fixed number**. The small network **calculates it each ti
 
 **In one line:** easy notes are notes that the text can guess, and the model learns the shift by reducing the difference between the guess and the result.
 
-**Code** ([models.py:474](../models.py#L474), layers at [modules.py:268](../modules.py#L268)):
+**Code** ([models.py:718](../models.py#L718), layers at [modules.py:393](../modules.py#L393)):
 
 ```python
 z_p = self.flow(z, y_mask, g=g)     # z_p is f(z)
@@ -484,7 +484,7 @@ No person ever marked the timing. MAS has no learned weights: it is a search.
 
 **Why we need it:** To compare the text guess with the sound, we must know which belongs to which.
 
-**In the code** ([models.py:476-488](../models.py#L476-L488), [monotonic_align/core.pyx](../monotonic_align/core.pyx)):
+**In the code** ([models.py:721-742](../models.py#L721-L742), [monotonic_align/core.pyx](../monotonic_align/core.pyx)):
 
 ```python
 attn = monotonic_align.maximum_path(neg_cent, attn_mask.squeeze(1))   # A
@@ -523,7 +523,7 @@ target: 2 2 1    (found by MAS)
 
 **Why we need it:** At speaking time the model must decide by itself how long each letter lasts.
 
-**In the code** ([models.py:57](../models.py#L57), [models.py:490](../models.py#L490), class at [models.py:23](../models.py#L23)):
+**In the code** ([models.py:93](../models.py#L93), [models.py:746](../models.py#L746), class at [models.py:40](../models.py#L40)):
 
 ```python
 x = torch.detach(x)                      # stop gradient
@@ -543,27 +543,27 @@ First the guess is **stretched** to the frames, using the alignment: `ሰ ሰ �
 ```python
 m_p = torch.matmul(attn.squeeze(1), m_p.transpose(1, 2)).transpose(1, 2)
 ```
-[models.py:498-499](../models.py#L498-L499)
+[models.py:760-762](../models.py#L760-L762)
 
 Then five mistakes are measured:
 
 | Loss | Question | What it fixes | Code |
 |---|---|---|---|
-| Mel (x45) | Does the new sound match the real one? | Listener and speaker | [train.py:337](../train.py#L337) |
-| KL | Does the guess match `f(z)`? | **Text road** and flow | [losses.py:46](../losses.py#L46) |
-| Duration | Is the rhythm right? | Duration predictor | [train.py:336](../train.py#L336) |
-| Adversarial | Can it fool the judges? | Makes sound real | [losses.py:34](../losses.py#L34) |
-| Feature matching (x2) | Do the judges hear both as similar? | Fine detail | [losses.py:7](../losses.py#L7) |
+| Mel (x45) | Does the new sound match the real one? | Listener and speaker | [train.py:607](../train.py#L607) |
+| KL | Does the guess match `f(z)`? | **Text road** and flow | [losses.py:80](../losses.py#L80) |
+| Duration | Is the rhythm right? | Duration predictor | [train.py:605](../train.py#L605) |
+| Adversarial | Can it fool the judges? | Makes sound real | [losses.py:59](../losses.py#L59) |
+| Feature matching (x2) | Do the judges hear both as similar? | Fine detail | [losses.py:11](../losses.py#L11) |
 
-**The judges (discriminators)** are not drawn in the picture. There are six: one looks at the whole wave, five look for repeating patterns. They learn to tell real from made sound. [models.py:305-392](../models.py#L305-L392)
+**The judges (discriminators)** are not drawn in the picture. There are six: one looks at the whole wave, five look for repeating patterns. They learn to tell real from made sound. [models.py:476-613](../models.py#L476-L613)
 
 **One learning step, in order:**
 
 1. Run steps T1 to T8.
-2. Train the judges: [train.py:319-331](../train.py#L319-L331)
+2. Train the judges: [train.py:574-596](../train.py#L574-L596)
 3. Add the five mistakes.
 4. **Backpropagation:** work out which way to change each number inside the model.
-5. Change them a little: [train.py:333-354](../train.py#L333-L354)
+5. Change them a little: [train.py:599-639](../train.py#L599-L639)
 
 Then take the next batch. Your first run did this 8,550 times.
 
@@ -574,32 +574,32 @@ There are **6**: five for the VITS model and one for the judge. A smaller number
 **1. Mel loss: "Does it sound right?"**
 The new sound and the real sound are turned into pictures (mel spectrograms) and compared.
 🎓 Like comparing your singing with the song. It counts **45 times**, so it matters most.
-Code: [train.py:337](../train.py#L337)
+Code: [train.py:607](../train.py#L607)
 
 **2. KL loss: "Was the text guess right?"**
 Compares the guess from the text with `f(z)` from the sound.
 🎓 You guessed 10, the answer was 14.
-Code: [losses.py:46](../losses.py#L46)
+Code: [losses.py:80](../losses.py#L80)
 
 **3. Duration loss: "Is the rhythm right?"**
 How well the model learned how long each letter lasts.
 🎓 Holding a note too long or too short.
-Code: [models.py:490](../models.py#L490), [train.py:336](../train.py#L336)
+Code: [models.py:746](../models.py#L746), [train.py:605](../train.py#L605)
 
 **4. Adversarial loss: "Did you fool the judge?"**
 High if the judge can tell the sound is fake.
 🎓 The judge says "that is not a real person".
-Code: [losses.py:34](../losses.py#L34)
+Code: [losses.py:59](../losses.py#L59)
 
 **5. Feature matching loss: "Does the judge notice the same things?"**
 Compares what the judge sees **inside** for the real and the new sound. It counts **2 times**.
 🎓 Not only "pass or fail", but also the judge's notes about why.
-Code: [losses.py:7](../losses.py#L7)
+Code: [losses.py:11](../losses.py#L11)
 
 **6. Discriminator loss: "Was the judge right?"**
 The judge's own mistake: calling real sound fake, or fake sound real. It teaches **only the judge**.
 🎓 The judge practises too.
-Code: [losses.py:18](../losses.py#L18)
+Code: [losses.py:30](../losses.py#L30)
 
 ```
 VITS model's mistake = mel + KL + duration + adversarial + feature matching
@@ -610,15 +610,15 @@ Judge's mistake      = discriminator loss
 
 | What | Where |
 |---|---|
-| Check on validation clips | [train.py:420](../train.py#L420) |
-| Keep the best model as `G_best.pth` | [train.py:215-231](../train.py#L215-L231) |
-| Save and upload to Hugging Face | [train.py:233-257](../train.py#L233-L257) |
+| Check on validation clips | [train.py:746](../train.py#L746) |
+| Keep the best model as `G_best.pth` | [train.py:388-415](../train.py#L388-L415) |
+| Save and upload to Hugging Face | [train.py:418-463](../train.py#L418-L463) |
 
 ---
 
 ## 5. Inference, step by step (picture part b)
 
-Now there is **only text**. No recording, no listener, no MAS, no judges. The function is `infer`, [models.py:505](../models.py#L505).
+Now there is **only text**. No recording, no listener, no MAS, no judges. The function is `infer`, [models.py:772](../models.py#L772).
 
 ```bash
 python infer_amharic.py -m path/to/G_best.pth --text "ሰላም እንደምን አለህ።"
@@ -659,7 +659,7 @@ letter ላ:  [192 numbers]  ->  Projection  ->  [384 numbers]
                                   μ (192)                 σ (192)
 ```
 
-**The code** ([models.py:171](../models.py#L171) and [models.py:179-181](../models.py#L179-L181)):
+**The code** ([models.py:264](../models.py#L264) and [models.py:278-281](../models.py#L278-L281)):
 
 ```python
 self.proj= nn.Conv1d(hidden_channels, out_channels * 2, 1)    # 192 in, 384 out
@@ -698,7 +698,7 @@ What it learned in T8 is run in reverse: noise goes in, a length for each letter
 
 **Why we need it:** There is no recording to show the timing.
 
-**In the code** ([models.py:512-513](../models.py#L512-L513)):
+**In the code** ([models.py:785-787](../models.py#L785-L787)):
 
 ```python
 logw = self.dp(x, x_mask, g=g, reverse=True, noise_scale=noise_scale_w)
@@ -728,7 +728,7 @@ after       2      2      1      (total: 5 frames)
 
 **Why always up, even `1.2` to `2`?** So that every letter gets time. Rounding `0.4` down would give 0, and the letter would disappear.
 
-**The code** ([models.py:516-517](../models.py#L516-L517)):
+**The code** ([models.py:793-795](../models.py#L793-L795)):
 
 ```python
 w = torch.exp(logw) * x_mask * length_scale    # the real length, times the speed setting
@@ -761,7 +761,7 @@ It's like singing: in "laaa" you hold the letter longer. Stretching holds each l
 
 **Then add a little noise**, so the voice doesn't sound flat and exactly the same every time.
 
-**The code** ([models.py:518-526](../models.py#L518-L526)):
+**The code** ([models.py:797-811](../models.py#L797-L811)):
 
 ```python
 attn = commons.generate_path(w_ceil, attn_mask)                        # which frame gets which letter
@@ -809,7 +809,7 @@ Speaking:    15 - 5 = 10
 | Changes | Hard to easy | Easy to hard |
 | Shift | Added | Subtracted |
 
-**Code** ([models.py:527](../models.py#L527)):
+**Code** ([models.py:813](../models.py#L813)):
 
 ```python
 z = self.flow(z_p, y_mask, g=g, reverse=True)    # reverse=True means backwards
@@ -843,7 +843,7 @@ Each frame becomes 256 sound samples. The result is saved as a WAV file.
 
 **Why we need it:** This is the output we wanted.
 
-**In the code** ([models.py:528](../models.py#L528), saved by [infer_amharic.py:94](../infer_amharic.py#L94)):
+**In the code** ([models.py:815](../models.py#L815), saved by [infer_amharic.py:159](../infer_amharic.py#L159)):
 
 ```python
 o = self.dec((z * y_mask)[:,:,:max_len], g=g)
@@ -949,9 +949,9 @@ First run: 10% of the data, batch 2, 10 epochs.
 
 | What was added | Simple meaning | Where |
 |---|---|---|
-| Validation after every round | Mel spectrogram loss, Kullback–Leibler divergence loss and duration loss | [train.py:420](../train.py#L420) |
-| Best model | Keeps the model with the lowest validation mel spectrogram loss | [train.py:215-231](../train.py#L215-L231) |
-| Sample sentence after every round | To listen to the progress | [train.py:467-483](../train.py#L467-L483) |
+| Validation after every round | Mel spectrogram loss, Kullback–Leibler divergence loss and duration loss | [train.py:746](../train.py#L746) |
+| Best model | Keeps the model with the lowest validation mel spectrogram loss | [train.py:388-415](../train.py#L388-L415) |
+| Sample sentence after every round | To listen to the progress | [train.py:827-854](../train.py#L827-L854) |
 | Separate test set | Recordings not used for training or for picking the model | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |
 | Sound checks | Length in seconds, loudness (root mean square), peak | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |
 | Amharic text check | Finds characters the model doesn't know | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |

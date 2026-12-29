@@ -1,25 +1,43 @@
 """Comprehensive automated tests for Amharic VITS."""
 
+# JSON
 import json
+# Check if a library is installed
 import importlib.util
+# File paths
 from pathlib import Path
+# Python system tools
 import sys
+# Temporary folders
 import tempfile
+# The testing library
 import unittest
+# Fake objects for tests
 from unittest import mock
 
+# NumPy
 import numpy as np
+# Wav files
 from scipy.io import wavfile
+# PyTorch
 import torch
+# Network blocks
 from torch import nn
+# Weight normalization
 from torch.nn.utils.parametrizations import weight_norm
 
+# Project folder
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# If unknown
 if str(PROJECT_ROOT) not in sys.path:
+  # Add it
   sys.path.insert(0, str(PROJECT_ROOT))
 
+# Project helpers
 import utils
+# Analysis function
 from scripts.analyze_training_progress import analyze_model_dir
+# Data preparation functions
 from scripts.prepare_amharic_dataset import (
     decode_audio,
     detect_columns,
@@ -31,42 +49,68 @@ from scripts.prepare_amharic_dataset import (
     split_records_by_group,
     utterance_group_key,
 )
+# Settings check
 from scripts.validate_config import validate_config
+# Text functions
 from text import find_unsupported_symbols, sequence_to_text, text_to_sequence
+# Cleaner
 from text.cleaners import amharic_cleaners
+# Characters
 from text.symbols import PAD_ID, SPACE_ID, symbols
 
+# Some tests need librosa
 HAS_LIBROSA = importlib.util.find_spec("librosa") is not None
 
 
+# TESTS: finding data and reading audio
 class TestDatasetDiscoveryAndAudio(unittest.TestCase):
+  # Whole-number wav files become values -1 to 1
   def test_integer_wavs_are_scaled_to_unit_range(self):
+    # Three kinds
     cases = [
         np.full((100, 2), 16384, dtype=np.int16),  # stereo 16-bit
         np.full(100, 16384, dtype=np.int16),  # mono 16-bit
         np.full(100, 192, dtype=np.uint8),  # 8-bit, centred at 128
     ]
+    # Temporary folder
     with tempfile.TemporaryDirectory() as tmp:
+      # Each kind
       for i, data in enumerate(cases):
+        # File
         path = Path(tmp) / f"{i}.wav"
+        # Write it
         wavfile.write(str(path), 16000, data)
+        # Read it
         mono, _, channels, _ = decode_audio(path)
+        # Channel count is right
         self.assertEqual(channels, data.ndim)
+        # Value is right
         np.testing.assert_allclose(mono, 0.5)
 
+  # The ffmpeg tool gives the wanted sample rate
   def test_ffmpeg_fallback_resamples_to_requested_rate(self):
+    # Fake sound
     pcm = np.zeros(10, dtype=np.int16).tobytes()
+    # Temporary folder
     with tempfile.TemporaryDirectory() as tmp:
+      # A broken file
       path = Path(tmp) / "bad.wav"
+      # So only ffmpeg is left
       path.write_bytes(b"not audio")
+      # Pretend ffmpeg exists
       with mock.patch("shutil.which", return_value="ffmpeg"), mock.patch(
           "subprocess.run", return_value=mock.Mock(stdout=pcm)
       ) as run:
+        # Read
         _, rate, _, backend = decode_audio(path, ffmpeg_sr=22050)
+    # The command used
     command = run.call_args[0][0]
+    # Right rate asked
     self.assertEqual(command[command.index("-ar") + 1], "22050")
+    # Right result
     self.assertEqual((rate, backend), (22050, "ffmpeg"))
 
+  # Finds the CSV file
   def test_discover_csv_in_root_and_nested(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
@@ -81,6 +125,7 @@ class TestDatasetDiscoveryAndAudio(unittest.TestCase):
       nested.write_text("speaker,wav_id,transcription\n", encoding="utf-8")
       self.assertEqual(discover_csv_file(root, None), nested.resolve())
 
+  # Given, unclear and missing CSV
   def test_discover_csv_explicit_and_ambiguous_and_missing(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
@@ -95,6 +140,7 @@ class TestDatasetDiscoveryAndAudio(unittest.TestCase):
         discover_csv_file(root, None)
       self.assertEqual(discover_csv_file(root, str(b)), b.resolve())
 
+  # Finds audio and missing files
   def test_discover_audio_dir_and_missing_audio(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)
@@ -111,19 +157,28 @@ class TestDatasetDiscoveryAndAudio(unittest.TestCase):
       self.assertEqual(resolve_audio_path(root, found_dir, "utt1", "spk1"), f)
       self.assertIsNone(resolve_audio_path(root, found_dir, "missing", "spk1"))
 
+  # Wrong columns give an error
   def test_detect_columns_invalid_csv(self):
     with self.assertRaises(ValueError):
       detect_columns(["foo", "bar"])
 
+  # Changing to 16000 samples per second
   def test_resample_audio_16k(self):
+    # One second of time
     t = np.linspace(0, 1, 48000, endpoint=False, dtype=np.float32)
+    # A 440 Hz tone
     sig = np.sin(2 * np.pi * 440 * t).astype(np.float32)
+    # Resample
     out = resample_audio(sig, 48000, 16000)
+    # Right length
     self.assertEqual(out.size, 16000)
+    # No broken numbers
     self.assertTrue(np.isfinite(out).all())
 
 
+# TESTS: Amharic text
 class TestAmharicTextSupport(unittest.TestCase):
+  # Characters are unique and padding is 0
   def test_symbols_unique_and_pad_zero(self):
     self.assertEqual(PAD_ID, 0)
     self.assertEqual(symbols[0], "_")
@@ -132,10 +187,12 @@ class TestAmharicTextSupport(unittest.TestCase):
     for ch in "ቨቩቪቫቬቭቮቯጛ፡።":
       self.assertIn(ch, symbols)
 
+  # Cleaning keeps Amharic letters
   def test_amharic_cleaners_preserves_ethiopic(self):
     raw = "\ufeff  ሰላም፡  እንደምን   አለህ።  "
     self.assertEqual(amharic_cleaners(raw), "ሰላም፡ እንደምን አለህ።")
 
+  # Text to numbers and back is the same
   def test_text_to_sequence_round_trip(self):
     sentences = [
         "ሰላም፡ እንደምን አለህ፡ ይህ የአማርኛ ድምፅ ሙከራ ነው።",
@@ -149,6 +206,7 @@ class TestAmharicTextSupport(unittest.TestCase):
       seq = text_to_sequence(s, ["amharic_cleaners"])
       self.assertEqual(sequence_to_text(seq), s)
 
+  # Numbers and short forms become words
   def test_numbers_and_abbreviations_are_spelled_out(self):
     cases = {
         "25": "ሃያ አምስት",
@@ -165,18 +223,22 @@ class TestAmharicTextSupport(unittest.TestCase):
       self.assertEqual(amharic_cleaners(raw), expected, raw)
       self.assertEqual(find_unsupported_symbols(raw, ["amharic_cleaners"]), [])
 
+  # Unknown character gives an error
   def test_unknown_symbol_raises_value_error(self):
     with self.assertRaises(ValueError):
       text_to_sequence("ሰላም 😀", ["amharic_cleaners"])
 
 
+# TESTS: settings, saved models and alignment
 class TestConfigWeightNormAndAlignment(unittest.TestCase):
+  # The Amharic settings are valid
   def test_amharic_config_validates_invariants(self):
     hps = validate_config(str(PROJECT_ROOT / "configs" / "amharic_base.json"), instantiate_model=False)
     self.assertEqual(hps.data.sampling_rate, 16000)
     self.assertEqual(hps.data.hop_length, 256)
     self.assertEqual(hps.data.text_cleaners, ["amharic_cleaners"])
 
+  # Copies of one sentence get the same group
   def test_group_key_prevents_leakage(self):
     k1 = utterance_group_key("tr_10000_tr097082", "spk104")
     k2 = utterance_group_key("tr_10000_tr097082_fast", "spk104")
@@ -184,6 +246,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertEqual(k1, k2)
     self.assertEqual(k2, k3)
 
+  # No sentence in two lists
   def test_split_records_by_group_three_way_no_leakage(self):
     records = []
     for i in range(50):
@@ -202,6 +265,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertTrue(train_g.isdisjoint(test_g))
     self.assertTrue(val_g.isdisjoint(test_g))
 
+  # 10% sample and split
   def test_select_group_subset_10_percent_and_split(self):
     records = []
     for i in range(100):
@@ -217,6 +281,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertGreater(len(va), 0)
     self.assertGreater(len(te), 0)
 
+  # Old saved models can still be loaded
   def test_legacy_weight_norm_checkpoint_compat(self):
     with tempfile.TemporaryDirectory() as tmp:
       ckpt = Path(tmp) / "legacy.pth"
@@ -233,6 +298,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original0"], legacy_sd["weight_g"]))
       self.assertTrue(torch.allclose(m2.state_dict()["parametrizations.weight.original1"], legacy_sd["weight_v"]))
 
+  # Wrong saved models are refused
   def test_load_checkpoint_rejects_partial_or_foreign_weights(self):
     with tempfile.TemporaryDirectory() as tmp:
       ckpt = Path(tmp) / "bad.pth"
@@ -244,6 +310,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
           utils.load_checkpoint(str(ckpt), model, None)
       self.assertTrue(torch.equal(model.weight, before))
 
+  # Old files are deleted, best is kept
   def test_rolling_checkpoint_prune_keeps_latest_and_preserves_best(self):
     with tempfile.TemporaryDirectory() as tmp:
       m = nn.Linear(4, 4)
@@ -256,6 +323,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertEqual(remaining, ["G_300.pth", "G_best.pth"])
       self.assertEqual(Path(utils.latest_checkpoint_path(tmp, "G_*.pth")).name, "G_300.pth")
 
+  # Analysis finds the best epoch and overfitting
   def test_analyze_training_progress_detects_best_and_overfitting(self):
     with tempfile.TemporaryDirectory() as tmp:
       mdir = Path(tmp)
@@ -278,6 +346,7 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
       self.assertEqual(report["kl_status"], "healthy")
       self.assertTrue(Path(report["plot_path"]).is_file())
 
+  # The simple alignment gives one letter per frame
   def test_monotonic_align_numpy_reference(self):
     from monotonic_align import maximum_path_numpy
     neg_cent = torch.randn(2, 5, 10, dtype=torch.float32)
@@ -288,8 +357,10 @@ class TestConfigWeightNormAndAlignment(unittest.TestCase):
     self.assertTrue(torch.all(path.sum(dim=2) == 1))
 
 
+# TESTS: speech input
 class TestInferenceInput(unittest.TestCase):
   @unittest.skipUnless(HAS_LIBROSA, "librosa not installed")
+  # Empty text and wrong speaker are refused
   def test_synthesize_rejects_empty_text_and_bad_speaker(self):
     from infer_amharic import synthesize_text
     hps = utils.get_hparams_from_file(str(PROJECT_ROOT / "configs" / "amharic_base.json"))
@@ -302,7 +373,9 @@ class TestInferenceInput(unittest.TestCase):
         synthesize_text(None, hps, "ሰላም", device, speaker_id=speaker)
 
 
+# TESTS: loading audio
 class TestAudioAndLoaders(unittest.TestCase):
+  # One and two channel files
   def test_load_wav_to_torch_mono_and_stereo(self):
     with tempfile.TemporaryDirectory() as tmp:
       mono_path = Path(tmp) / "mono.wav"
@@ -319,6 +392,7 @@ class TestAudioAndLoaders(unittest.TestCase):
       self.assertEqual(t_stereo.ndim, 1)
 
   @unittest.skipUnless(HAS_LIBROSA, "librosa not installed")
+  # Saved spectrograms never share a name
   def test_spectrogram_cache_path_no_collision(self):
     from data_utils import _spectrogram_cache_path
     with tempfile.TemporaryDirectory() as tmp:
@@ -327,6 +401,7 @@ class TestAudioAndLoaders(unittest.TestCase):
       self.assertNotEqual(p1, p2)
 
   @unittest.skipUnless(HAS_LIBROSA, "librosa not installed")
+  # The length groups work even if one is empty
   def test_bucket_sampler_handles_empty_first_bucket(self):
     from data_utils import DistributedBucketSampler
     class DummyDS:
@@ -340,5 +415,7 @@ class TestAudioAndLoaders(unittest.TestCase):
     self.assertEqual(len(list(iter(sampler))), 2)
 
 
+# If run directly
 if __name__ == "__main__":
+  # Run all tests
   unittest.main()

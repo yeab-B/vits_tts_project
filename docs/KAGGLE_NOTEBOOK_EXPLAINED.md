@@ -1538,14 +1538,14 @@ print("Full export bundle ready at:", export_dir)
 
 | Order | What | Line |
 |---|---|---|
-| 1 | Start one process for each GPU | [train.py:40](../train.py#L40) |
-| 2 | Load the data | [train.py:64](../train.py#L64) |
-| 3 | Build the model and judges | [train.py:127](../train.py#L127) |
-| 4 | Continue from the last saved epoch, if there is one | [train.py:147](../train.py#L147) |
-| 5 | For every batch: run the model | [train.py:301](../train.py#L301) |
-| 6 | Train the judges | [train.py:319](../train.py#L319) |
-| 7 | Add the mistakes and train the model | [train.py:333](../train.py#L333) |
-| 8 | After each epoch: check, save, upload | [train.py:212](../train.py#L212) |
+| 1 | Start one process for each GPU | [train.py:69](../train.py#L69) |
+| 2 | Load the data | [train.py:111](../train.py#L111) |
+| 3 | Build the model and judges | [train.py:225](../train.py#L225) |
+| 4 | Continue from the last saved epoch, if there is one | [train.py:261](../train.py#L261) |
+| 5 | For every batch: run the model | [train.py:543](../train.py#L543) |
+| 6 | Train the judges | [train.py:574](../train.py#L574) |
+| 7 | Add the mistakes and train the model | [train.py:599](../train.py#L599) |
+| 8 | After each epoch: check, save, upload | [train.py:383](../train.py#L383) |
 
 ## If something goes wrong
 
