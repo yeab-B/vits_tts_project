@@ -931,3 +931,57 @@ First run: 10% of the data, batch 2, 10 epochs.
 2. Original clips only, without fast/slow copies.
 3. Much longer training on a bigger GPU.
 
+---
+
+## 9. Evaluation report
+
+**Evaluation** means checking how good the model is.
+
+### 9.1 What the VITS paper used
+
+| Measure | Simple meaning |
+|---|---|
+| **Mean opinion score** (main measure) | People listen and rate the voice from 1 (bad) to 5 (very natural). The paper reports about 4.4 on English (LJ Speech), close to real recordings |
+| Speech variation | Does the same sentence come out with different pitch and rhythm? |
+| Synthesis speed | How fast the model makes sound |
+
+### 9.2 What this Amharic project uses
+
+| What was added | Simple meaning | Where |
+|---|---|---|
+| Validation after every round | Mel spectrogram loss, Kullback–Leibler divergence loss and duration loss | [train.py:420](../train.py#L420) |
+| Best model | Keeps the model with the lowest validation mel spectrogram loss | [train.py:215-231](../train.py#L215-L231) |
+| Sample sentence after every round | To listen to the progress | [train.py:467-483](../train.py#L467-L483) |
+| Separate test set | Recordings not used for training or for picking the model | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |
+| Sound checks | Length in seconds, loudness (root mean square), peak | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |
+| Amharic text check | Finds characters the model doesn't know | [evaluate_amharic_test.py](../scripts/evaluate_amharic_test.py) |
+| Graphs and warnings | Shows the change in every round | [analyze_training_progress.py](../scripts/analyze_training_progress.py) |
+
+### 9.3 Our first result
+
+| Measure | Result |
+|---|---|
+| Validation mel spectrogram loss | 34.56 to 24.97 (lower is better) |
+| Test mel spectrogram loss | 25.54 |
+| Loudness | Very quiet |
+| Human rating | **Not done yet** |
+
+### 9.4 What is missing
+
+- No **mean opinion score**
+- No **mel cepstral distortion** (difference in voice colour from the real recording)
+- No **pitch error**
+- No **character or word error rate** (can a speech-to-text program understand it?)
+
+The losses receive the real recording during testing, so they **do not prove** that speech made from text alone is good.
+
+### 9.5 Recommendation
+
+| Priority | Do this | Why | How |
+|---|---|---|---|
+| 1 | **Mean opinion score** | It shows what people really hear | 5 to 10 Amharic speakers rate 20 new sentences from 1 to 5. Mix in some real recordings to compare |
+| 2 | **Understanding test** | Speech must be understandable | Listeners write what they hear; count the wrong words |
+| 3 | **Mel cepstral distortion** | A number to compare one training run with another | Add it to the test script; match the timing of the two recordings first |
+| 4 | **Character error rate** | Automatic understanding check | Needs a good Amharic speech-to-text model |
+
+> **Say it like this:** "The VITS paper mainly uses the mean opinion score from human listeners. My project currently uses losses, sound checks and listening. Next I will collect a mean opinion score from Amharic speakers."
