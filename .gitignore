@@ -1,22 +1,28 @@
+# Files and folders that Git must not upload
 DUMMY1
 DUMMY2
 DUMMY3
+# training results and Python temporary files
 logs
 __pycache__
 .ipynb_checkpoints
 .*.swp
 
+# files made when building the alignment code
 build
 *.c
 monotonic_align/monotonic_align
+# the data and made audio
 amharic_dataset
 /amharic_dataset/**/*.csv
 prepared_amharic_wavs
 outputs_amharic
+# large files: archives, compiled code, saved models, spectrograms
 *.zip
 *.so
 *.pth
 *.spec.pt
+# lists and reports made by data preparation
 filelists/amharic_train.txt
 filelists/amharic_val.txt
 filelists/amharic_test.txt

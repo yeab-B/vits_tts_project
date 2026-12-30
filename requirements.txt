@@ -1,8 +1,14 @@
 # Use Kaggle's existing Python, NumPy, SciPy, and CUDA-matched PyTorch builds.
 # For local GPU use, install a PyTorch/torchaudio pair matching your CUDA runtime.
+# Audio tools
 librosa>=0.10.2,<0.12
+# Reads and writes sound files
 soundfile>=0.12,<1
+# Draws graphs
 matplotlib>=3.8,<4
+# Builds the fast alignment code
 Cython>=3.0,<4
+# Shows training graphs
 tensorboard>=2.14,<3
+# Saves the model online
 huggingface_hub>=0.23,<1
